@@ -51,8 +51,5 @@ struct ContentView: View {
                 print("File picker error: \(error)")
             }
         }
-        .overlay {
-            if isLoading { ProgressView().tint(.white) }
-        }
     }
 }
