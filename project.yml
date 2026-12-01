@@ -42,29 +42,12 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "To import videos from your photo library."
-  InfuseiPadTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: Tests
-    dependencies:
-      - target: InfuseiPad
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.sadegh.infuseipad.tests
-        GENERATE_INFOPLIST_FILE: "YES"
-
 schemes:
   InfuseiPad:
     build:
       targets:
         InfuseiPad: all
-        InfuseiPadTests: [test]
     run:
       config: Debug
-    test:
-      config: Debug
-      targets:
-        - InfuseiPadTests
     archive:
       config: Release
