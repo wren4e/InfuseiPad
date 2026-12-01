@@ -4,14 +4,13 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @State private var showPicker = false
     @State private var selectedURL: URL?
-    @State private var isLoading = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             if let url = selectedURL {
-                PlayerView(url: url)
+                PlayerView(url: url, onBack: { selectedURL = nil })
                     .ignoresSafeArea()
             } else {
                 VStack(spacing: 24) {
@@ -44,11 +43,9 @@ struct ContentView: View {
             switch result {
             case .success(let urls):
                 if let url = urls.first {
-                    isLoading = true
-                    // Security-scoped access for Files-picked URLs
-                    _ = url.startAccessingSecurityScopedResource()
+                    let ok = url.startAccessingSecurityScopedResource()
+                    print("Security-scoped access: \(ok) for \(url.lastPathComponent)")
                     selectedURL = url
-                    isLoading = false
                 }
             case .failure(let error):
                 print("File picker error: \(error)")
