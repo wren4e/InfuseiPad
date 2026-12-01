@@ -1,5 +1,4 @@
 import SwiftUI
-import MPVKit
 
 struct PlayerView: View {
     let url: URL
