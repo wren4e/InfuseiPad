@@ -226,13 +226,11 @@ struct SettingsView: View {
             }
             .padding(16)
             .background(
-                ZStack {
-                    LinearGradient(
-                        colors: [Color(red: 0.14, green: 0.14, blue: 0.18), InfuseTheme.surfaceCard],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                },
+                LinearGradient(
+                    colors: [Color(red: 0.22, green: 0.14, blue: 0.09), Color(red: 0.11, green: 0.14, blue: 0.22), InfuseTheme.surfaceCard],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
             )
         }
