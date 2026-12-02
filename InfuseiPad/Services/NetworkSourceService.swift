@@ -190,7 +190,7 @@ private final class WebDAVXMLParser: NSObject, XMLParserDelegate {
                   let resolved = URL(string: href, relativeTo: baseURL)?.absoluteURL else { return }
             // Skip self directory entry
             if resolved.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ==
-               baseURL.path.trimmingCharacters(CharacterSet(charactersIn: "/")) {
+               baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
                 return
             }
             let cleanName = currentDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
