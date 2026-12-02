@@ -74,10 +74,13 @@ struct PosterCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                ArtworkImageView(item: item, isBackdrop: false)
+                Color.clear
                     .frame(width: width)
-                    .aspectRatio(2.0/3.0, contentMode: .fill)
+                    .aspectRatio(2.0/3.0, contentMode: .fit)
                     .background(InfuseTheme.surfaceCard)
+                    .overlay {
+                        ArtworkImageView(item: item, isBackdrop: false)
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)

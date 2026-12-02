@@ -78,9 +78,12 @@ struct MediaDetailView: View {
 
     private var heroBackdropSection: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtworkImageView(item: currentItem, isBackdrop: true)
+            Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: 520)
+                .overlay {
+                    ArtworkImageView(item: currentItem, isBackdrop: true)
+                }
                 .clipped()
 
             // Smooth bottom black fade scrim matching appstore-02-movie-detail.jpg
