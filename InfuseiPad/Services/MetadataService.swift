@@ -21,36 +21,21 @@ struct EnrichedMetadata {
 actor MetadataService {
     static let shared = MetadataService()
 
-    private let cacheDir: URL = {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("InfuseArtwork", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
-
     private var showCache: [String: TVMazeShowResult] = [:]
 
-    func clearCache() {
+    func clearCache() async {
         showCache.removeAll()
-        try? FileManager.default.removeItem(at: cacheDir)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        await ArtworkCache.shared.clearCache()
     }
 
-    func cacheSizeString() -> String {
-        guard let urls = try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.fileSizeKey]) else {
-            return "0 MB"
-        }
-        let total = urls.reduce(Int64(0)) { sum, u in
-            let s = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            return sum + Int64(s)
-        }
-        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+    func cacheSizeString() async -> String {
+        await ArtworkCache.shared.cacheSizeString()
     }
 
     func enrich(item: MediaItem, fetchOnline: Bool, tmdbApiKey: String) async -> EnrichedMetadata {
         var meta = EnrichedMetadata()
 
-        // 1. Local AVAsset probe (duration + frame thumbnail for AVFoundation-compatible files)
+        // 1. Local AVAsset probe (duration + cached early random frame thumbnail)
         if let localStr = item.localFileURLString, let url = URL(string: localStr), url.isFileURL {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -63,21 +48,12 @@ actor MetadataService {
                 }
             }
 
-            let thumbFile = cacheDir.appendingPathComponent("\(safeKey(item.id))_thumb.jpg")
+            let key = safeKey(item.id)
+            let thumbFile = ArtworkCache.shared.thumbnailFileURL(forKey: key)
             if FileManager.default.fileExists(atPath: thumbFile.path) {
                 meta.backdropPath = thumbFile.path
-            } else {
-                let gen = AVAssetImageGenerator(asset: asset)
-                gen.appliesPreferredTrackTransform = true
-                gen.maximumSize = CGSize(width: 960, height: 540)
-                let targetTime = CMTime(seconds: min(max(meta.duration * 0.15, 5), 60), preferredTimescale: 600)
-                if let cgImage = try? await gen.image(at: targetTime).image {
-                    let uiImage = UIImage(cgImage: cgImage)
-                    if let data = uiImage.jpegData(compressionQuality: 0.82) {
-                        try? data.write(to: thumbFile)
-                        meta.backdropPath = thumbFile.path
-                    }
-                }
+            } else if let savedPath = await extractEarlyRandomFrame(asset: asset, duration: meta.duration, key: key) {
+                meta.backdropPath = savedPath
             }
         }
 
@@ -467,6 +443,59 @@ actor MetadataService {
         return html
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Generates and caches a random frame strictly from the beginning of a video when no online cover exists.
+    func extractEarlyRandomFrameIfNeeded(for item: MediaItem) async -> String? {
+        let key = safeKey(item.id)
+        let thumbFile = ArtworkCache.shared.thumbnailFileURL(forKey: key)
+        if FileManager.default.fileExists(atPath: thumbFile.path) {
+            return thumbFile.path
+        }
+        guard let url = item.playbackURL else { return nil }
+        let scoped = url.isFileURL ? url.startAccessingSecurityScopedResource() : false
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        let asset: AVURLAsset
+        if let headers = item.streamHeaders, !headers.isEmpty, !url.isFileURL {
+            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        } else {
+            asset = AVURLAsset(url: url)
+        }
+        var duration = item.duration
+        if duration <= 0, let dur = try? await asset.load(.duration) {
+            let sec = CMTimeGetSeconds(dur)
+            if sec.isFinite && sec > 0 { duration = sec }
+        }
+        return await extractEarlyRandomFrame(asset: asset, duration: duration, key: key)
+    }
+
+    private func extractEarlyRandomFrame(asset: AVURLAsset, duration: Double, key: String) async -> String? {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 1280, height: 720)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
+
+        let upperBound: Double
+        let lowerBound: Double
+        if duration > 25 {
+            lowerBound = 3.0
+            upperBound = min(90.0, max(12.0, duration * 0.12))
+        } else if duration > 3 {
+            lowerBound = 0.8
+            upperBound = max(1.5, duration * 0.30)
+        } else {
+            lowerBound = 0.0
+            upperBound = max(0.5, duration * 0.5)
+        }
+        let randomSec = Double.random(in: lowerBound...max(lowerBound, upperBound))
+        let targetTime = CMTime(seconds: randomSec, preferredTimescale: 600)
+
+        guard let cgImage = try? await gen.image(at: targetTime).image else { return nil }
+        let uiImage = UIImage(cgImage: cgImage)
+        guard let data = uiImage.jpegData(compressionQuality: 0.85) else { return nil }
+        return ArtworkCache.shared.storeLocalThumbnail(data, forKey: key)
     }
 
     private func safeKey(_ raw: String) -> String {

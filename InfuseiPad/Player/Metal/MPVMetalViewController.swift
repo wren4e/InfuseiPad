@@ -23,10 +23,11 @@ final class MPVMetalViewController: UIViewController {
     var initialSpeed: Double = 1.0
     var initialSubtitleScale: Double = 1.0
     var initialSubtitleFont: String = "Geeza Pro"
+    var initialSubtitleWeight: SubtitleWeight = .regular
     var initialSubtitleColorHex: String = "#FFFFFF"
     var initialSubtitleShadowOffset: Double = 1.5
     var initialSubtitleBorderSize: Double = 2.0
-    var initialSubtitlePosition: Int = 90
+    var initialSubtitlePosition: Int = 95
     var preferredLanguages: String = "fa,en"
     var hardwareDecoding: Bool = true
     var hdrAvailable: Bool = false
@@ -150,8 +151,12 @@ final class MPVMetalViewController: UIViewController {
             checkError(mpv_set_option_string(handle, "slang", preferredLanguages))
             checkError(mpv_set_option_string(handle, "alang", preferredLanguages))
         }
+        if let resourcePath = Bundle.main.resourcePath {
+            checkError(mpv_set_option_string(handle, "sub-fonts-dir", resourcePath))
+        }
         checkError(mpv_set_option_string(handle, "sub-scale", String(format: "%.2f", initialSubtitleScale)))
-        checkError(mpv_set_option_string(handle, "sub-font", initialSubtitleFont))
+        checkError(mpv_set_option_string(handle, "sub-font", initialSubtitleWeight.mpvFontName(for: initialSubtitleFont)))
+        checkError(mpv_set_option_string(handle, "sub-bold", initialSubtitleWeight.mpvSubBold(for: initialSubtitleFont) ? "yes" : "no"))
         checkError(mpv_set_option_string(handle, "sub-color", initialSubtitleColorHex))
         checkError(mpv_set_option_string(handle, "sub-shadow-offset", String(format: "%.2f", initialSubtitleShadowOffset)))
         checkError(mpv_set_option_string(handle, "sub-shadow-color", "#99000000"))
@@ -296,6 +301,7 @@ final class MPVMetalViewController: UIViewController {
     func applySubtitleStyle(
         scale: Double,
         font: String,
+        weight: SubtitleWeight,
         colorHex: String,
         shadowOffset: Double,
         borderSize: Double,
@@ -303,7 +309,8 @@ final class MPVMetalViewController: UIViewController {
     ) {
         guard let mpv else { return }
         mpv_set_property_string(mpv, "sub-scale", String(format: "%.2f", scale))
-        mpv_set_property_string(mpv, "sub-font", font)
+        mpv_set_property_string(mpv, "sub-font", weight.mpvFontName(for: font))
+        mpv_set_property_string(mpv, "sub-bold", weight.mpvSubBold(for: font) ? "yes" : "no")
         mpv_set_property_string(mpv, "sub-color", colorHex)
         mpv_set_property_string(mpv, "sub-shadow-offset", String(format: "%.2f", shadowOffset))
         mpv_set_property_string(mpv, "sub-border-size", String(format: "%.2f", borderSize))

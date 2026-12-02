@@ -293,6 +293,57 @@ enum AspectRatioMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum SubtitleWeight: String, CaseIterable, Codable, Identifiable {
+    case light = "Light"
+    case regular = "Regular"
+    case medium = "Medium"
+    case semiBold = "SemiBold"
+    case bold = "Bold"
+    case extraBold = "ExtraBold"
+    case black = "Black"
+
+    var id: String { rawValue }
+
+    var numericValue: Int {
+        switch self {
+        case .light: return 300
+        case .regular: return 400
+        case .medium: return 500
+        case .semiBold: return 600
+        case .bold: return 700
+        case .extraBold: return 800
+        case .black: return 900
+        }
+    }
+
+    var displayLabel: String {
+        "\(rawValue) (\(numericValue))"
+    }
+
+    var rubikPostScriptName: String {
+        "Rubik-\(rawValue)"
+    }
+
+    func mpvFontName(for baseFont: String) -> String {
+        guard baseFont == "Rubik" else { return baseFont }
+        switch self {
+        case .light: return "Rubik Light"
+        case .regular, .bold: return "Rubik"
+        case .medium: return "Rubik Medium"
+        case .semiBold: return "Rubik SemiBold"
+        case .extraBold: return "Rubik ExtraBold"
+        case .black: return "Rubik Black"
+        }
+    }
+
+    func mpvSubBold(for baseFont: String) -> Bool {
+        if baseFont == "Rubik" {
+            return self == .bold
+        }
+        return numericValue >= 600
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var autoResume: Bool = true
     var hardwareDecoding: Bool = true
@@ -301,6 +352,7 @@ struct AppSettings: Codable, Equatable {
     var autoHideControlsSeconds: Double = 4.0
     var subtitleScale: Double = 1.0
     var subtitleFont: String = "Geeza Pro"
+    var subtitleWeight: String = SubtitleWeight.regular.rawValue
     var subtitleColorHex: String = "#FFFFFF"
     var subtitleShadowOffset: Double = 1.5
     var subtitleBorderSize: Double = 2.0
@@ -311,6 +363,37 @@ struct AppSettings: Codable, Equatable {
     var showFilenames: Bool = false
     var showWatchedIndicators: Bool = true
     var sortOrder: String = "Title"
+    var themeGlossiness: Double = 0.65
+
+    var resolvedSubtitleWeight: SubtitleWeight {
+        SubtitleWeight(rawValue: subtitleWeight) ?? .regular
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        autoResume = try c.decodeIfPresent(Bool.self, forKey: .autoResume) ?? d.autoResume
+        hardwareDecoding = try c.decodeIfPresent(Bool.self, forKey: .hardwareDecoding) ?? d.hardwareDecoding
+        defaultSpeed = try c.decodeIfPresent(Double.self, forKey: .defaultSpeed) ?? d.defaultSpeed
+        seekIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .seekIntervalSeconds) ?? d.seekIntervalSeconds
+        autoHideControlsSeconds = try c.decodeIfPresent(Double.self, forKey: .autoHideControlsSeconds) ?? d.autoHideControlsSeconds
+        subtitleScale = try c.decodeIfPresent(Double.self, forKey: .subtitleScale) ?? d.subtitleScale
+        subtitleFont = try c.decodeIfPresent(String.self, forKey: .subtitleFont) ?? d.subtitleFont
+        subtitleWeight = try c.decodeIfPresent(String.self, forKey: .subtitleWeight) ?? d.subtitleWeight
+        subtitleColorHex = try c.decodeIfPresent(String.self, forKey: .subtitleColorHex) ?? d.subtitleColorHex
+        subtitleShadowOffset = try c.decodeIfPresent(Double.self, forKey: .subtitleShadowOffset) ?? d.subtitleShadowOffset
+        subtitleBorderSize = try c.decodeIfPresent(Double.self, forKey: .subtitleBorderSize) ?? d.subtitleBorderSize
+        subtitlePosition = try c.decodeIfPresent(Int.self, forKey: .subtitlePosition) ?? d.subtitlePosition
+        preferredLanguage = try c.decodeIfPresent(String.self, forKey: .preferredLanguage) ?? d.preferredLanguage
+        fetchOnlineMetadata = try c.decodeIfPresent(Bool.self, forKey: .fetchOnlineMetadata) ?? d.fetchOnlineMetadata
+        tmdbApiKey = try c.decodeIfPresent(String.self, forKey: .tmdbApiKey) ?? d.tmdbApiKey
+        showFilenames = try c.decodeIfPresent(Bool.self, forKey: .showFilenames) ?? d.showFilenames
+        showWatchedIndicators = try c.decodeIfPresent(Bool.self, forKey: .showWatchedIndicators) ?? d.showWatchedIndicators
+        sortOrder = try c.decodeIfPresent(String.self, forKey: .sortOrder) ?? d.sortOrder
+        themeGlossiness = try c.decodeIfPresent(Double.self, forKey: .themeGlossiness) ?? d.themeGlossiness
+    }
 }
 
 enum SortOrderOption: String, CaseIterable {

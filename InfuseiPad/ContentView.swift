@@ -6,5 +6,6 @@ struct ContentView: View {
     var body: some View {
         MainTabView()
             .environmentObject(store)
+            .environment(\.infuseGlossiness, store.settings.themeGlossiness)
     }
 }

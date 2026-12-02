@@ -214,7 +214,7 @@ struct SearchBrowseView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 110)
+            .padding(.bottom, 130)
         }
     }
 

@@ -199,6 +199,7 @@ struct PlayerView: View {
         coordinator.initialSpeed = store.settings.defaultSpeed
         coordinator.initialSubtitleScale = store.settings.subtitleScale
         coordinator.initialSubtitleFont = store.settings.subtitleFont
+        coordinator.initialSubtitleWeight = store.settings.resolvedSubtitleWeight
         coordinator.initialSubtitleColorHex = store.settings.subtitleColorHex
         coordinator.initialSubtitleShadowOffset = store.settings.subtitleShadowOffset
         coordinator.initialSubtitleBorderSize = store.settings.subtitleBorderSize
@@ -512,6 +513,34 @@ struct PlayerView: View {
                             .frame(width: 40)
                         Button("↓") {
                             store.settings.subtitlePosition = min(100, store.settings.subtitlePosition + 3)
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .foregroundStyle(.white)
+
+                    HStack {
+                        Text("Weight")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Spacer()
+                        let weights = SubtitleWeight.allCases
+                        let currentIdx = weights.firstIndex(of: store.settings.resolvedSubtitleWeight) ?? 1
+                        Button("-") {
+                            let prev = weights[max(0, currentIdx - 1)]
+                            store.settings.subtitleWeight = prev.rawValue
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        Text(store.settings.resolvedSubtitleWeight.rawValue)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(InfuseTheme.orange)
+                            .frame(width: 68)
+                        Button("+") {
+                            let next = weights[min(weights.count - 1, currentIdx + 1)]
+                            store.settings.subtitleWeight = next.rawValue
                             store.saveSettings()
                         }
                         .frame(width: 28, height: 24)

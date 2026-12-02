@@ -12,6 +12,7 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         mpv.initialSpeed = coordinator.initialSpeed
         mpv.initialSubtitleScale = coordinator.initialSubtitleScale
         mpv.initialSubtitleFont = coordinator.initialSubtitleFont
+        mpv.initialSubtitleWeight = coordinator.initialSubtitleWeight
         mpv.initialSubtitleColorHex = coordinator.initialSubtitleColorHex
         mpv.initialSubtitleShadowOffset = coordinator.initialSubtitleShadowOffset
         mpv.initialSubtitleBorderSize = coordinator.initialSubtitleBorderSize
@@ -58,6 +59,7 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         var initialSpeed: Double = 1.0
         var initialSubtitleScale: Double = 1.0
         var initialSubtitleFont: String = "Geeza Pro"
+        var initialSubtitleWeight: SubtitleWeight = .regular
         var initialSubtitleColorHex: String = "#FFFFFF"
         var initialSubtitleShadowOffset: Double = 1.5
         var initialSubtitleBorderSize: Double = 2.0
@@ -116,6 +118,7 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
             player?.applySubtitleStyle(
                 scale: settings.subtitleScale,
                 font: settings.subtitleFont,
+                weight: settings.resolvedSubtitleWeight,
                 colorHex: settings.subtitleColorHex,
                 shadowOffset: settings.subtitleShadowOffset,
                 borderSize: settings.subtitleBorderSize,

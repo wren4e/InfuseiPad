@@ -304,7 +304,7 @@ struct FilesSourcesView: View {
                     .padding(.horizontal, 12)
             }
             .padding(.horizontal, 28)
-            .padding(.bottom, 110)
+            .padding(.bottom, 130)
         }
     }
 
@@ -393,7 +393,7 @@ struct FilesSourcesView: View {
                     }
                     .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 130)
                 }
             }
         }

@@ -29,7 +29,7 @@ struct MainTabView: View {
 
             if store.selectedDetailItem == nil {
                 floatingTabBar
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 22)
             }
 
             if let detail = store.selectedDetailItem {
@@ -50,20 +50,21 @@ struct MainTabView: View {
                 onBack: { store.activePlaybackItem = nil }
             )
             .environmentObject(store)
+            .environment(\.infuseGlossiness, store.settings.themeGlossiness)
             .ignoresSafeArea()
         }
     }
 
     private var floatingTabBar: some View {
-        InfuseGlassContainer(spacing: 8) {
-            HStack(spacing: 8) {
+        InfuseGlassContainer(spacing: 12) {
+            HStack(spacing: 12) {
                 tabButton(.home, icon: "play.fill")
                 tabButton(.search, icon: "magnifyingglass")
                 tabButton(.files, icon: "folder")
                 tabButton(.settings, icon: "gearshape")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
             .infuseGlass(in: Capsule(), interactive: true)
         }
     }
@@ -76,9 +77,9 @@ struct MainTabView: View {
             }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 27, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? InfuseTheme.orange : Color.white.opacity(0.88))
-                .frame(width: 58, height: 40)
+                .frame(width: 87, height: 60)
                 .background(
                     Group {
                         if isActive {

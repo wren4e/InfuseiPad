@@ -128,37 +128,9 @@ struct MediaDetailView: View {
                 .lineLimit(2)
                 .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
 
-            Button {
+            InfusePlayCapsuleButton(item: currentItem) {
                 store.playItem(currentItem)
-            } label: {
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.28))
-
-                    if currentItem.progress > 0.02 {
-                        GeometryReader { geo in
-                            Rectangle()
-                                .fill(Color.white)
-                                .frame(width: geo.size.width * currentItem.progress)
-                        }
-                        .clipShape(Capsule())
-                    } else {
-                        Capsule()
-                            .fill(Color.white)
-                    }
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        Text(playButtonTitle)
-                            .font(.system(size: 15, weight: .bold))
-                    }
-                    .foregroundStyle(Color(red: 24/255, green: 24/255, blue: 26/255))
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(height: 44)
             }
-            .buttonStyle(.plain)
 
             HStack(spacing: 0) {
                 circleActionButton(
@@ -417,23 +389,5 @@ struct MediaDetailView: View {
                 .infuseGlass(in: Circle(), interactive: true, tint: isActive ? .white : nil)
         }
         .buttonStyle(.plain)
-    }
-
-    private var playButtonTitle: String {
-        if currentItem.isInProgress {
-            return "Resume \(formatTimestamp(currentItem.watchedSeconds))"
-        }
-        if currentItem.mediaType == .episode, let s = currentItem.season, let e = currentItem.episode {
-            return "Play S\(s) · E\(e)"
-        }
-        return "Play"
-    }
-
-    private func formatTimestamp(_ sec: Double) -> String {
-        let total = max(0, Int(sec))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        return String(format: "%02d:%02d:%02d", h, m, s)
     }
 }

@@ -25,6 +25,7 @@ struct SettingsView: View {
     }
 
     private let subtitleFonts = [
+        "Rubik",
         "Geeza Pro",
         "SF Pro",
         "Helvetica Neue",
@@ -127,7 +128,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 100)
+                .padding(.bottom, 125)
             }
         }
     }
@@ -159,33 +160,82 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 36)
-            .padding(.bottom, 110)
+            .padding(.bottom, 130)
         }
     }
 
     private var generalCard: some View {
-        VStack(spacing: 0) {
-            toggleRow("Show Filenames", isOn: binding(\.showFilenames))
-            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
-            toggleRow("Watched Indicators", isOn: binding(\.showWatchedIndicators))
-            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 0) {
+                toggleRow("Show Filenames", isOn: binding(\.showFilenames))
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+                toggleRow("Watched Indicators", isOn: binding(\.showWatchedIndicators))
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
 
-            HStack {
-                Text("Sort Order")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                Spacer()
-                Picker("", selection: binding(\.sortOrder)) {
-                    ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
-                        Text(opt.rawValue).tag(opt.rawValue)
+                HStack {
+                    Text("Sort Order")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Picker("", selection: binding(\.sortOrder)) {
+                        ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
+                            Text(opt.rawValue).tag(opt.rawValue)
+                        }
                     }
+                    .tint(InfuseTheme.orange)
                 }
-                .tint(InfuseTheme.orange)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .infuseCardSurface(cornerRadius: 14)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Theme Glossiness")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(Int((store.settings.themeGlossiness * 100).rounded()))%")
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(InfuseTheme.orange)
+                }
+
+                Slider(value: binding(\.themeGlossiness), in: 0.0...1.0, step: 0.05)
+                    .tint(InfuseTheme.orange)
+
+                HStack {
+                    Text("Matte")
+                        .font(.system(size: 12))
+                        .foregroundStyle(InfuseTheme.textSecondary)
+                    Spacer()
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(InfuseTheme.orange)
+                        Text("Liquid Glass Preview")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .infuseGlass(in: Capsule())
+                    Spacer()
+                    Text("High Gloss")
+                        .font(.system(size: 12))
+                        .foregroundStyle(InfuseTheme.textSecondary)
+                }
+            }
+            .padding(16)
+            .background(
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(red: 0.14, green: 0.14, blue: 0.18), InfuseTheme.surfaceCard],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                },
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
         }
-        .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var playbackCard: some View {
@@ -229,7 +279,7 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .infuseCardSurface(cornerRadius: 14)
     }
 
     private var subtitlesCard: some View {
@@ -246,10 +296,51 @@ struct SettingsView: View {
                     Spacer()
                     Picker("", selection: binding(\.subtitleFont)) {
                         ForEach(subtitleFonts, id: \.self) { font in
-                            Text(font).tag(font)
+                            Text(font == "Rubik" ? "Rubik (Google Persian)" : font).tag(font)
                         }
                     }
                     .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Font Weight Slider (Light -> Black)
+                VStack(alignment: .leading, spacing: 6) {
+                    let weights = SubtitleWeight.allCases
+                    let weightIdx = weights.firstIndex(of: store.settings.resolvedSubtitleWeight) ?? 1
+                    HStack {
+                        Text("Font Weight")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(store.settings.resolvedSubtitleWeight.displayLabel)
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(weightIdx) },
+                            set: { newVal in
+                                let clamped = max(0, min(weights.count - 1, Int(newVal.rounded())))
+                                store.settings.subtitleWeight = weights[clamped].rawValue
+                                store.saveSettings()
+                            }
+                        ),
+                        in: 0...Double(weights.count - 1),
+                        step: 1
+                    )
+                    .tint(InfuseTheme.orange)
+                    HStack {
+                        Text("Thin / Light")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(InfuseTheme.textSecondary)
+                        Spacer()
+                        Text("Black / Heavy")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(InfuseTheme.textSecondary)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -385,11 +476,12 @@ struct SettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .infuseCardSurface(cornerRadius: 14)
 
             Button {
                 store.settings.subtitleScale = 1.0
                 store.settings.subtitleFont = "Geeza Pro"
+                store.settings.subtitleWeight = SubtitleWeight.regular.rawValue
                 store.settings.subtitleColorHex = "#FFFFFF"
                 store.settings.subtitleShadowOffset = 1.5
                 store.settings.subtitleBorderSize = 2.0
@@ -403,7 +495,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
-                .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .infuseCardSurface(cornerRadius: 14)
             }
             .buttonStyle(.plain)
         }
@@ -413,7 +505,10 @@ struct SettingsView: View {
         let fontSize = max(13, min(32, 18.0 * store.settings.subtitleScale))
         let color = InfuseTheme.color(fromHex: store.settings.subtitleColorHex)
         let posRatio = CGFloat(store.settings.subtitlePosition) / 100.0
-        let sampleFont = Font.custom(store.settings.subtitleFont, size: fontSize)
+        let sampleFont = store.settings.resolvedSubtitleWeight.previewFont(
+            family: store.settings.subtitleFont,
+            size: fontSize
+        )
 
         return GeometryReader { geo in
             ZStack {
@@ -424,7 +519,7 @@ struct SettingsView: View {
                 )
 
                 Text("زیرنویس فارسی نمونه · Sample Subtitle")
-                    .font(sampleFont.weight(.semibold))
+                    .font(sampleFont)
                     .foregroundStyle(color)
                     .shadow(
                         color: .black.opacity(store.settings.subtitleBorderSize > 0 ? 0.95 : 0),
@@ -472,7 +567,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .infuseCardSurface(cornerRadius: 14)
 
             Text("When TMDB API Key is left empty, InfuseiPad automatically fetches separate posters and 16:9 widescreen backdrops via JustWatch & TVMaze.")
                 .font(.system(size: 13))
@@ -524,7 +619,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .infuseCardSurface(cornerRadius: 14)
 
             VStack(spacing: 0) {
                 Button {
@@ -544,15 +639,16 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .infuseCardSurface(cornerRadius: 14)
         }
     }
 
     private var aboutCard: some View {
         VStack(spacing: 0) {
+            let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
             infoRow("App", "InfuseiPad")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
-            infoRow("Version", "0.3.0")
+            infoRow("Version", appVer)
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("UI Material", "Apple Liquid Glass (iOS 26+ Native)")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
@@ -560,7 +656,7 @@ struct SettingsView: View {
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("Supported Formats", "MKV, MP4, MOV, AVI, HEVC, AV1, DTS, ASS/SRT")
         }
-        .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .infuseCardSurface(cornerRadius: 14)
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {

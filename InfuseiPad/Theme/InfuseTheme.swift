@@ -63,32 +63,100 @@ enum InfuseTheme {
     }
 }
 
+// MARK: - Subtitle Typography Helpers
+
+extension SubtitleWeight {
+    var swiftUIWeight: Font.Weight {
+        switch self {
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semiBold: return .semibold
+        case .bold: return .bold
+        case .extraBold: return .heavy
+        case .black: return .black
+        }
+    }
+
+    func previewFont(family: String, size: CGFloat) -> Font {
+        if family == "Rubik" {
+            return Font.custom(rubikPostScriptName, size: size)
+        }
+        if family == "SF Pro" {
+            return Font.system(size: size, weight: swiftUIWeight)
+        }
+        return Font.custom(family, size: size).weight(swiftUIWeight)
+    }
+}
+
+// MARK: - Theme Glossiness Environment
+
+private struct InfuseGlossinessKey: EnvironmentKey {
+    static let defaultValue: Double = 0.65
+}
+
+extension EnvironmentValues {
+    var infuseGlossiness: Double {
+        get { self[InfuseGlossinessKey.self] }
+        set { self[InfuseGlossinessKey.self] = newValue }
+    }
+}
+
 // MARK: - Liquid Glass surface (drawn strictly BEHIND content so taps always reach controls)
 
 struct GlassSurface<S: InsettableShape>: View {
+    @Environment(\.infuseGlossiness) private var glossiness
     let shape: S
     var tint: Color? = nil
 
     var body: some View {
-        if #available(iOS 26.0, *) {
-            if let tint {
-                Color.clear.glassEffect(.regular.tint(tint), in: shape)
+        let g = max(0.0, min(1.0, glossiness))
+        let topSheen = 0.04 + (0.28 * g)
+        let edgeHighlight = 0.08 + (0.48 * g)
+
+        ZStack {
+            if #available(iOS 26.0, *) {
+                if let tint {
+                    let effectiveGlass: Glass = g >= 0.55 ? .clear.tint(tint) : .regular.tint(tint)
+                    Color.clear.glassEffect(effectiveGlass, in: shape)
+                } else if g < 0.50 {
+                    let matteOpacity = 0.65 * (1.0 - (g / 0.50))
+                    Color.clear.glassEffect(.regular.tint(Color.black.opacity(matteOpacity)), in: shape)
+                } else {
+                    let clearSheen = (g - 0.50) * 0.16
+                    let effectiveGlass: Glass = g >= 0.65
+                        ? .clear.tint(Color.white.opacity(clearSheen))
+                        : .regular.tint(Color.white.opacity(clearSheen * 0.5))
+                    Color.clear.glassEffect(effectiveGlass, in: shape)
+                }
             } else {
-                Color.clear.glassEffect(.regular, in: shape)
-            }
-        } else {
-            ZStack {
                 shape.fill(.ultraThinMaterial)
-                shape.fill((tint ?? Color.black).opacity(tint == nil ? 0.34 : 0.22))
-                shape.strokeBorder(
+                let fallbackDark = tint == nil ? max(0.06, 0.72 * (1.0 - g * 0.85)) : max(0.10, 0.36 * (1.0 - g * 0.6))
+                shape.fill((tint ?? Color.black).opacity(fallbackDark))
+            }
+
+            if g > 0.15 {
+                shape.fill(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.30), Color.white.opacity(0.07)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.85
+                        colors: [
+                            Color.white.opacity(topSheen * 0.55),
+                            Color.white.opacity(topSheen * 0.12),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
             }
+
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.white.opacity(edgeHighlight), Color.white.opacity(edgeHighlight * 0.18)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.7 + (0.5 * g)
+            )
         }
     }
 }
@@ -116,6 +184,101 @@ extension View {
             .clipShape(shape)
             .shadow(color: .black.opacity(0.42), radius: 14, y: 5)
             .contentShape(shape)
+    }
+
+    func infuseCardSurface(cornerRadius: CGFloat = 14) -> some View {
+        modifier(InfuseCardSurfaceModifier(cornerRadius: cornerRadius))
+    }
+}
+
+private struct InfuseCardSurfaceModifier: ViewModifier {
+    @Environment(\.infuseGlossiness) private var glossiness
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let g = max(0.0, min(1.0, glossiness))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(InfuseTheme.surfaceCard)
+                    if g > 0.15 {
+                        shape.fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.09 * g), Color.clear],
+                                startPoint: .topLeading,
+                                endPoint: .center
+                            )
+                        )
+                    }
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.05 + 0.24 * g), Color.white.opacity(0.02 + 0.04 * g)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
+            }
+            .clipShape(shape)
+    }
+}
+
+/// Shared Play / Resume capsule button matching MediaDetailView's signature white progress-fill button.
+struct InfusePlayCapsuleButton: View {
+    let item: MediaItem
+    var action: () -> Void
+
+    private var titleText: String {
+        if item.isInProgress {
+            return "Resume \(Self.formatTimestamp(item.watchedSeconds))"
+        }
+        if item.mediaType == .episode, let s = item.season, let e = item.episode {
+            return "Play S\(s) · E\(e)"
+        }
+        return "Play"
+    }
+
+    private static func formatTimestamp(_ sec: Double) -> String {
+        let total = max(0, Int(sec))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return String(format: "%02d:%02d:%02d", h, m, s)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.28))
+
+                if item.progress > 0.02 {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(Color.white)
+                            .frame(width: geo.size.width * item.progress)
+                    }
+                    .clipShape(Capsule())
+                } else {
+                    Capsule()
+                        .fill(Color.white)
+                }
+
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                    Text(titleText)
+                        .font(.system(size: 15, weight: .bold))
+                }
+                .foregroundStyle(Color(red: 24/255, green: 24/255, blue: 26/255))
+                .frame(maxWidth: .infinity)
+            }
+            .frame(height: 44)
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
     }
 }
 

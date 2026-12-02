@@ -37,6 +37,7 @@ final class LibraryStore: ObservableObject {
         loadState()
         ensureAppDocumentsSource()
         Task {
+            await prefetchCachedArtwork()
             await scanAllLocalSources()
         }
     }
@@ -281,11 +282,16 @@ final class LibraryStore: ObservableObject {
         }
         saveState()
 
-        // Enrich any items missing artwork
+        // Enrich any items missing artwork or missing a 16:9 backdrop frame
         let missing = items.filter { $0.posterURLString == nil && $0.backdropPath == nil }
         for item in missing.prefix(40) {
             await enrichItemMetadata(itemId: item.id)
         }
+        let missingBackdrop = items.filter { $0.backdropURLString == nil && $0.backdropPath == nil }
+        for item in missingBackdrop.prefix(30) {
+            await ensureFallbackBackdropFrame(itemId: item.id)
+        }
+        await prefetchCachedArtwork()
     }
 
     // MARK: - Network Sources (WebDAV / Jellyfin / Direct URL)
@@ -547,26 +553,56 @@ final class LibraryStore: ObservableObject {
 
     private func upsertItems(_ newItems: [MediaItem]) {
         for item in newItems {
-            if let idx = items.firstIndex(where: { $0.id == item.id }) {
-                // Keep user progress/flags
+            let matchIdx = items.firstIndex(where: { $0.id == item.id }) ?? items.firstIndex(where: {
+                $0.sourceId == item.sourceId &&
+                $0.originalFilename == item.originalFilename &&
+                $0.fileSizeBytes == item.fileSizeBytes
+            })
+            if let idx = matchIdx {
+                // Keep user progress/flags and previously enriched metadata across launches
+                let old = items[idx]
                 var updated = item
-                updated.watchedSeconds = items[idx].watchedSeconds
-                updated.isWatched = items[idx].isWatched
-                updated.isFavorite = items[idx].isFavorite
-                updated.isBookmarked = items[idx].isBookmarked
-                updated.lastPlayed = items[idx].lastPlayed
-                updated.overview = items[idx].overview ?? item.overview
-                updated.posterURLString = items[idx].posterURLString ?? item.posterURLString
-                updated.backdropURLString = items[idx].backdropURLString ?? item.backdropURLString
-                updated.episodeStillURLString = items[idx].episodeStillURLString ?? item.episodeStillURLString
-                updated.posterPath = items[idx].posterPath ?? item.posterPath
-                updated.backdropPath = items[idx].backdropPath ?? item.backdropPath
-                if items[idx].duration > 0 { updated.duration = items[idx].duration }
-                if !items[idx].genres.isEmpty { updated.genres = items[idx].genres }
+                updated.title = old.title.isEmpty ? item.title : old.title
+                updated.seriesTitle = old.seriesTitle ?? item.seriesTitle
+                updated.episodeTitle = old.episodeTitle ?? item.episodeTitle
+                updated.year = old.year ?? item.year
+                updated.contentRating = old.contentRating ?? item.contentRating
+                updated.ratingText = old.ratingText ?? item.ratingText
+                updated.dateAdded = old.dateAdded
+                updated.watchedSeconds = old.watchedSeconds
+                updated.isWatched = old.isWatched
+                updated.isFavorite = old.isFavorite
+                updated.isBookmarked = old.isBookmarked
+                updated.lastPlayed = old.lastPlayed
+                updated.overview = old.overview ?? item.overview
+                updated.posterURLString = old.posterURLString ?? item.posterURLString
+                updated.backdropURLString = old.backdropURLString ?? item.backdropURLString
+                updated.episodeStillURLString = old.episodeStillURLString ?? item.episodeStillURLString
+                updated.posterPath = old.posterPath ?? item.posterPath
+                updated.backdropPath = old.backdropPath ?? item.backdropPath
+                if old.duration > 0 { updated.duration = old.duration }
+                if !old.genres.isEmpty { updated.genres = old.genres }
                 items[idx] = updated
             } else {
                 items.append(item)
             }
+        }
+    }
+
+    func prefetchCachedArtwork() async {
+        let urls = items.flatMap { [$0.posterURLString, $0.backdropURLString, $0.episodeStillURLString] }
+        await ArtworkCache.shared.prefetch(urlStrings: urls)
+    }
+
+    func ensureFallbackBackdropFrame(itemId: String) async {
+        guard let idx = items.firstIndex(where: { $0.id == itemId }) else { return }
+        let snapshot = items[idx]
+        guard snapshot.backdropURLString == nil && snapshot.backdropPath == nil else { return }
+        if let path = await MetadataService.shared.extractEarlyRandomFrameIfNeeded(for: snapshot) {
+            guard let currentIdx = items.firstIndex(where: { $0.id == itemId }) else { return }
+            items[currentIdx].backdropPath = path
+            refreshSelectedIfNeeded(items[currentIdx])
+            saveState()
         }
     }
 
@@ -578,6 +614,11 @@ final class LibraryStore: ObservableObject {
             fetchOnline: settings.fetchOnlineMetadata,
             tmdbApiKey: settings.tmdbApiKey
         )
+        await ArtworkCache.shared.prefetch(urlStrings: [
+            meta.posterURLString,
+            meta.backdropURLString,
+            meta.episodeStillURLString
+        ])
         guard let currentIdx = items.firstIndex(where: { $0.id == itemId }) else { return }
         if meta.duration > 0 { items[currentIdx].duration = meta.duration }
         if let t = meta.title, !t.isEmpty {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ArtworkImageView: View {
     let item: MediaItem
@@ -10,7 +11,7 @@ struct ArtworkImageView: View {
             if preferEpisodeStill {
                 if let still = item.episodeStillURLString, let url = URL(string: still) {
                     remoteImage(url)
-                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                } else if let localPath = item.backdropPath, let uiImage = ArtworkCache.shared.localImage(at: localPath) {
                     Image(uiImage: uiImage).resizable().scaledToFill()
                 } else if let bd = item.backdropURLString, let url = URL(string: bd) {
                     remoteImage(url)
@@ -20,7 +21,7 @@ struct ArtworkImageView: View {
             } else if isBackdrop {
                 if let bd = item.backdropURLString, let url = URL(string: bd) {
                     remoteImage(url)
-                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                } else if let localPath = item.backdropPath, let uiImage = ArtworkCache.shared.localImage(at: localPath) {
                     Image(uiImage: uiImage).resizable().scaledToFill()
                 } else if let still = item.episodeStillURLString, let url = URL(string: still) {
                     remoteImage(url)
@@ -34,7 +35,7 @@ struct ArtworkImageView: View {
                     remoteImage(url)
                 } else if let bd = item.backdropURLString, let url = URL(string: bd) {
                     remoteImage(url)
-                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                } else if let localPath = item.backdropPath, let uiImage = ArtworkCache.shared.localImage(at: localPath) {
                     Image(uiImage: uiImage).resizable().scaledToFill()
                 } else {
                     fallbackArtwork
@@ -44,13 +45,8 @@ struct ArtworkImageView: View {
     }
 
     private func remoteImage(_ url: URL) -> some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-            default:
-                fallbackArtwork
-            }
+        CachedRemoteImage(url: url) {
+            fallbackArtwork
         }
     }
 
@@ -89,8 +85,37 @@ struct ArtworkImageView: View {
     }
 }
 
+private struct CachedRemoteImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedImage: UIImage?
+
+    var body: some View {
+        let displayImage = loadedImage ?? ArtworkCache.shared.memoryImage(for: url)
+        Group {
+            if let displayImage {
+                Image(uiImage: displayImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            if loadedImage == nil {
+                loadedImage = ArtworkCache.shared.memoryImage(for: url)
+            }
+            if loadedImage == nil {
+                loadedImage = await ArtworkCache.shared.image(for: url)
+            }
+        }
+    }
+}
+
 /// Portrait 2:3 movie or unified TV series poster card
 struct PosterCardView: View {
+    @Environment(\.infuseGlossiness) private var glossiness
     let item: MediaItem
     let displayTitle: String
     let displaySubtitle: String
@@ -141,7 +166,17 @@ struct PosterCardView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.06 + 0.26 * glossiness),
+                                        Color.white.opacity(0.04 + 0.06 * glossiness)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.65
+                            )
                     )
 
                 if showUnwatchedBadge && !isWatched {
