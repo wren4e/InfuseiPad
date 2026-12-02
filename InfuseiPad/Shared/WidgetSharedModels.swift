@@ -113,7 +113,7 @@ enum DimWidgetStorage {
         let provisionURL = bundleURL.appendingPathComponent("embedded.mobileprovision")
         guard let data = try? Data(contentsOf: provisionURL),
               let startRange = data.range(of: Data("<plist".utf8)),
-              let endRange = data.range(of: Data("</plist>".utf8), range: startRange.lowerBound..<data.endIndex) else {
+              let endRange = data.range(of: Data("</plist>".utf8), options: [], in: startRange.lowerBound..<data.endIndex) else {
             return []
         }
         let plistData = data.subdata(in: startRange.lowerBound..<endRange.upperBound)
