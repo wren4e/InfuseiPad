@@ -77,44 +77,37 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    // MARK: - Computed Shelves (Infuse 8 Home)
-    var realItems: [MediaItem] { items }
-
-    var upNextItems: [MediaItem] {
-        let inProg = items.filter { $0.isInProgress }.sorted { ($0.lastPlayed ?? $0.dateAdded) > ($1.lastPlayed ?? $1.dateAdded) }
-        if !inProg.isEmpty { return Array(inProg.prefix(10)) }
-        return Array(items.filter { !$0.isWatched }.sorted { $0.dateAdded > $1.dateAdded }.prefix(8))
+    // MARK: - Unified Entries (Groups TV series episodes into ONE card!)
+    var unifiedEntries: [LibraryEntry] {
+        buildUnifiedEntries(from: items)
     }
 
-    var recentlyAddedItems: [MediaItem] {
-        sortedItems(items)
-    }
+    func buildUnifiedEntries(from sourceItems: [MediaItem]) -> [LibraryEntry] {
+        var movies: [LibraryEntry] = []
+        var seriesBuckets: [String: [MediaItem]] = [:]
 
-    var movieItems: [MediaItem] {
-        sortedItems(items.filter { $0.mediaType == .movie || $0.mediaType == .video })
-    }
-
-    var tvShowItems: [MediaItem] {
-        sortedItems(items.filter { $0.mediaType == .episode })
-    }
-
-    var favoriteItems: [MediaItem] {
-        sortedItems(items.filter { $0.isFavorite })
-    }
-
-    var unwatchedItems: [MediaItem] {
-        sortedItems(items.filter { !$0.isWatched })
-    }
-
-    var allGenres: [String] {
-        let set = Set(items.flatMap { $0.genres })
-        if set.isEmpty {
-            return ["Action", "Adventure", "Animation", "Comedy", "Drama", "Sci-Fi", "Thriller"]
+        for item in sourceItems {
+            if item.mediaType == .episode {
+                let rawKey = (item.seriesTitle ?? item.title)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                let key = rawKey.isEmpty ? item.id : rawKey
+                seriesBuckets[key, default: []].append(item)
+            } else {
+                movies.append(.movie(item))
+            }
         }
-        return set.sorted()
+
+        let seriesEntries: [LibraryEntry] = seriesBuckets.map { key, eps in
+            let sortedEps = eps.sorted { ($0.season ?? 0, $0.episode ?? 0, $0.originalFilename) < ($1.season ?? 0, $1.episode ?? 0, $1.originalFilename) }
+            let displayTitle = sortedEps.first?.seriesTitle ?? sortedEps.first?.title ?? "Series"
+            return .series(SeriesGroup(id: key, title: displayTitle, episodes: sortedEps))
+        }
+
+        return sortedEntries(movies + seriesEntries)
     }
 
-    func sortedItems(_ list: [MediaItem]) -> [MediaItem] {
+    func sortedEntries(_ list: [LibraryEntry]) -> [LibraryEntry] {
         switch settings.sortOrder {
         case SortOrderOption.dateAdded.rawValue:
             return list.sorted { $0.dateAdded > $1.dateAdded }
@@ -125,11 +118,19 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    var allGenres: [String] {
+        let set = Set(items.flatMap { $0.genres })
+        if set.isEmpty {
+            return ["Action", "Adventure", "Animation", "Comedy", "Drama", "Sci-Fi", "Thriller"]
+        }
+        return set.sorted()
+    }
+
     func episodesForSeries(of item: MediaItem) -> [MediaItem] {
-        let key = (item.seriesTitle ?? item.title).lowercased()
+        let key = (item.seriesTitle ?? item.title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return items
-            .filter { $0.mediaType == .episode && ($0.seriesTitle ?? $0.title).lowercased() == key }
-            .sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
+            .filter { $0.mediaType == .episode && ($0.seriesTitle ?? $0.title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }
+            .sorted { ($0.season ?? 0, $0.episode ?? 0, $0.originalFilename) < ($1.season ?? 0, $1.episode ?? 0, $1.originalFilename) }
     }
 
     func items(for source: SavedSource) -> [MediaItem] {
@@ -280,8 +281,9 @@ final class LibraryStore: ObservableObject {
         }
         saveState()
 
-        // Enrich up to 24 items per scan to keep network gentle
-        for item in found.prefix(24) where item.posterURLString == nil && item.backdropPath == nil {
+        // Enrich any items missing artwork
+        let missing = items.filter { $0.posterURLString == nil && $0.backdropPath == nil }
+        for item in missing.prefix(40) {
             await enrichItemMetadata(itemId: item.id)
         }
     }
@@ -342,31 +344,36 @@ final class LibraryStore: ObservableObject {
 
     func loadDemoShowcase() {
         clearDemoShowcase()
-        let sampleStream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
-        let demos: [MediaItem] = [
-            MediaItem(
-                id: "demo_madmen",
+        let sampleStream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+        var demos: [MediaItem] = []
+
+        for ep in 1...10 {
+            demos.append(MediaItem(
+                id: "demo_madmen_s1e\(ep)",
                 title: "Mad Men",
-                originalFilename: "Mad.Men.S01E02.Ladies.Room.1080p.HEVC.mkv",
+                originalFilename: String(format: "Mad.Men.S01E%02d.1080p.HEVC.mkv", ep),
                 mediaType: .episode,
                 seriesTitle: "Mad Men",
                 season: 1,
-                episode: 2,
-                episodeTitle: "Ladies Room",
+                episode: ep,
                 year: 2007,
-                overview: "Don continues to conceal his increasingly complicated personal life, even in the face of Roger Sterling's invitation to open up. Meanwhile, Peggy pines for the absent Pete while fending off the advances of coworkers.",
                 genres: ["Drama"],
                 duration: 2880,
-                watchedSeconds: 99,
+                watchedSeconds: ep == 1 ? 2880 : (ep == 2 ? 99 : 0),
+                isWatched: ep == 1,
+                isFavorite: true,
                 resolutionBadge: "1080p",
                 codecBadge: "HEVC · DTS",
                 contentRating: "TV-14",
                 ratingText: "8.7",
                 streamURLString: sampleStream,
-                fileSizeBytes: 2_450_000_000,
-                lastPlayed: Date(),
+                fileSizeBytes: 2_350_000_000,
+                lastPlayed: ep == 2 ? Date() : nil,
                 isDemo: true
-            ),
+            ))
+        }
+
+        demos.append(contentsOf: [
             MediaItem(
                 id: "demo_dune",
                 title: "Dune: Part Two",
@@ -466,7 +473,7 @@ final class LibraryStore: ObservableObject {
                 fileSizeBytes: 61_200_000_000,
                 isDemo: true
             )
-        ]
+        ])
         upsertItems(demos)
         saveState()
         Task {
@@ -484,7 +491,17 @@ final class LibraryStore: ObservableObject {
     // MARK: - Helpers
     private func buildMediaItem(from url: URL, sourceId: UUID?) -> MediaItem {
         let filename = url.lastPathComponent
-        let parsed = FilenameParser.parse(filename)
+        var parentFolders: [String] = []
+        let parent = url.deletingLastPathComponent()
+        let grandParent = parent.deletingLastPathComponent()
+        if !grandParent.lastPathComponent.isEmpty && grandParent.lastPathComponent != "/" {
+            parentFolders.append(grandParent.lastPathComponent)
+        }
+        if !parent.lastPathComponent.isEmpty && parent.lastPathComponent != "/" {
+            parentFolders.append(parent.lastPathComponent)
+        }
+
+        let parsed = FilenameParser.parse(filename, parentFolders: parentFolders)
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         return MediaItem(
             id: "local_\(url.path)",
@@ -541,6 +558,7 @@ final class LibraryStore: ObservableObject {
                 updated.overview = items[idx].overview ?? item.overview
                 updated.posterURLString = items[idx].posterURLString ?? item.posterURLString
                 updated.backdropURLString = items[idx].backdropURLString ?? item.backdropURLString
+                updated.episodeStillURLString = items[idx].episodeStillURLString ?? item.episodeStillURLString
                 updated.posterPath = items[idx].posterPath ?? item.posterPath
                 updated.backdropPath = items[idx].backdropPath ?? item.backdropPath
                 if items[idx].duration > 0 { updated.duration = items[idx].duration }
@@ -562,14 +580,25 @@ final class LibraryStore: ObservableObject {
         )
         guard let currentIdx = items.firstIndex(where: { $0.id == itemId }) else { return }
         if meta.duration > 0 { items[currentIdx].duration = meta.duration }
+        if let t = meta.title, !t.isEmpty {
+            if items[currentIdx].mediaType == .episode {
+                items[currentIdx].seriesTitle = t
+            }
+            items[currentIdx].title = t
+        }
+        if let epTitle = meta.episodeTitle, !epTitle.isEmpty {
+            items[currentIdx].episodeTitle = epTitle
+        }
         if let o = meta.overview, items[currentIdx].overview == nil { items[currentIdx].overview = o }
         if !meta.genres.isEmpty && items[currentIdx].genres.isEmpty { items[currentIdx].genres = meta.genres }
         if let cr = meta.contentRating, items[currentIdx].contentRating == nil { items[currentIdx].contentRating = cr }
         if let rt = meta.ratingText, items[currentIdx].ratingText == nil { items[currentIdx].ratingText = rt }
-        if let p = meta.posterURLString, items[currentIdx].posterURLString == nil { items[currentIdx].posterURLString = p }
-        if let b = meta.backdropURLString, items[currentIdx].backdropURLString == nil { items[currentIdx].backdropURLString = b }
+        if let p = meta.posterURLString { items[currentIdx].posterURLString = p }
+        if let b = meta.backdropURLString { items[currentIdx].backdropURLString = b }
+        if let es = meta.episodeStillURLString { items[currentIdx].episodeStillURLString = es }
         if let bp = meta.backdropPath { items[currentIdx].backdropPath = bp }
         if let y = meta.year, items[currentIdx].year == nil { items[currentIdx].year = y }
+        refreshSelectedIfNeeded(items[currentIdx])
         saveState()
     }
 }

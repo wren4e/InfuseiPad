@@ -9,8 +9,10 @@ struct EnrichedMetadata {
     var genres: [String] = []
     var contentRating: String?
     var ratingText: String?
+    var episodeTitle: String?
     var posterURLString: String?
     var backdropURLString: String?
+    var episodeStillURLString: String?
     var posterPath: String?
     var backdropPath: String?
     var duration: Double = 0
@@ -26,7 +28,10 @@ actor MetadataService {
         return dir
     }()
 
+    private var showCache: [String: TVMazeShowResult] = [:]
+
     func clearCache() {
+        showCache.removeAll()
         try? FileManager.default.removeItem(at: cacheDir)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }
@@ -78,10 +83,12 @@ actor MetadataService {
 
         guard fetchOnline else { return meta }
 
-        // 2. TMDB if user provided key, otherwise zero-key iTunes Search API
+        let lookupTitle = item.seriesTitle ?? item.title
+
+        // 2. TMDB if user provided key
         let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
-            if let tmdb = await fetchTMDB(title: item.seriesTitle ?? item.title, year: item.year, isTV: item.mediaType == .episode, apiKey: trimmedKey) {
+            if let tmdb = await fetchTMDB(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, apiKey: trimmedKey) {
                 if let o = tmdb.overview, !o.isEmpty { meta.overview = o }
                 if !tmdb.genres.isEmpty { meta.genres = tmdb.genres }
                 if let r = tmdb.ratingText { meta.ratingText = r }
@@ -91,13 +98,39 @@ actor MetadataService {
             }
         }
 
-        if let itunes = await fetchITunes(title: item.seriesTitle ?? item.title, isTV: item.mediaType == .episode) {
-            if let o = itunes.overview, !o.isEmpty { meta.overview = o }
-            if !itunes.genres.isEmpty { meta.genres = itunes.genres }
-            if let r = itunes.contentRating { meta.contentRating = r }
-            if let p = itunes.posterURLString { meta.posterURLString = p }
-            if meta.backdropURLString == nil { meta.backdropURLString = itunes.posterURLString }
-            if meta.year == nil { meta.year = itunes.year }
+        // 3. TV Shows -> TVMaze (Poster + Widescreen Background + Episode Stills + Genres + Rating + Summary)
+        if item.mediaType == .episode {
+            if let tv = await fetchTVMaze(showTitle: lookupTitle, season: item.season, episode: item.episode) {
+                meta.title = tv.showName
+                meta.year = tv.year
+                meta.overview = tv.episodeSummary ?? tv.showSummary
+                meta.genres = tv.genres
+                meta.ratingText = tv.rating
+                meta.episodeTitle = tv.episodeTitle
+                meta.posterURLString = tv.posterURL
+                meta.backdropURLString = tv.backdropURL ?? tv.posterURL
+                meta.episodeStillURLString = tv.episodeStillURL
+                if meta.posterURLString != nil {
+                    return meta
+                }
+            }
+        }
+
+        // 4. IMDb Public Suggestion API (Reliable zero-key high-res Posters + Year for Movies & Series)
+        if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: item.mediaType == .episode) {
+            meta.title = imdb.title
+            meta.year = meta.year ?? imdb.year
+            meta.posterURLString = imdb.posterURLString
+            if meta.backdropURLString == nil {
+                meta.backdropURLString = imdb.posterURLString
+            }
+        }
+
+        // 5. Wikipedia Search + Summary (Plot overview + fallback poster)
+        if let wiki = await fetchWikipediaSummary(title: lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode) {
+            if meta.overview == nil { meta.overview = wiki.overview }
+            if meta.posterURLString == nil { meta.posterURLString = wiki.posterURLString }
+            if meta.backdropURLString == nil { meta.backdropURLString = wiki.posterURLString }
         }
 
         return meta
@@ -132,34 +165,207 @@ actor MetadataService {
         }
     }
 
-    private func fetchITunes(title: String, isTV: Bool) async -> EnrichedMetadata? {
-        guard let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
-        let media = isTV ? "tvShow" : "movie"
-        guard let url = URL(string: "https://itunes.apple.com/search?term=\(encoded)&media=\(media)&limit=1") else { return nil }
+    // MARK: - TVMaze
+    private struct TVMazeEpisodeInfo {
+        let season: Int
+        let number: Int
+        let name: String
+        let summary: String?
+        let stillURL: String?
+    }
+
+    private struct TVMazeShowResult {
+        let showName: String
+        let year: Int?
+        let genres: [String]
+        let rating: String?
+        let summary: String?
+        let posterURL: String?
+        let backdropURL: String?
+        let episodes: [TVMazeEpisodeInfo]
+    }
+
+    private struct TVMazeResolved {
+        let showName: String
+        let year: Int?
+        let genres: [String]
+        let rating: String?
+        let showSummary: String?
+        let posterURL: String?
+        let backdropURL: String?
+        let episodeTitle: String?
+        let episodeSummary: String?
+        let episodeStillURL: String?
+    }
+
+    private func fetchTVMaze(showTitle: String, season: Int?, episode: Int?) async -> TVMazeResolved? {
+        let key = showTitle.lowercased()
+        let show: TVMazeShowResult?
+        if let cached = showCache[key] {
+            show = cached
+        } else {
+            show = await loadTVMazeShow(title: showTitle)
+            if let show { showCache[key] = show }
+        }
+        guard let show else { return nil }
+
+        let matchedEp = show.episodes.first { $0.season == (season ?? -1) && $0.number == (episode ?? -1) }
+        return TVMazeResolved(
+            showName: show.showName,
+            year: show.year,
+            genres: show.genres,
+            rating: show.rating,
+            showSummary: show.summary,
+            posterURL: show.posterURL,
+            backdropURL: show.backdropURL,
+            episodeTitle: matchedEp?.name,
+            episodeSummary: matchedEp?.summary,
+            episodeStillURL: matchedEp?.stillURL
+        )
+    }
+
+    private func loadTVMazeShow(title: String) async -> TVMazeShowResult? {
+        guard let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(encoded)&embed[]=episodes&embed[]=images") else { return nil }
+        do {
+            var req = URLRequest(url: url)
+            req.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let name = json["name"] as? String else { return nil }
+
+            let premiered = json["premiered"] as? String
+            let year = premiered.flatMap { $0.count >= 4 ? Int($0.prefix(4)) : nil }
+            let genres = (json["genres"] as? [String]) ?? []
+            let ratingVal = (json["rating"] as? [String: Any])?["average"] as? Double
+            let rating = ratingVal.map { String(format: "%.1f", $0) }
+            let summary = stripHTML(json["summary"] as? String)
+
+            let imageObj = json["image"] as? [String: Any]
+            var posterURL = (imageObj?["original"] as? String) ?? (imageObj?["medium"] as? String)
+            var backdropURL: String?
+
+            let embedded = json["_embedded"] as? [String: Any]
+            if let images = embedded?["images"] as? [[String: Any]] {
+                for img in images {
+                    let type = (img["type"] as? String) ?? ""
+                    let resolutions = img["resolutions"] as? [String: Any]
+                    let origURL = (resolutions?["original"] as? [String: Any])?["url"] as? String
+                    if type == "background", backdropURL == nil { backdropURL = origURL }
+                    if type == "poster", posterURL == nil { posterURL = origURL }
+                }
+            }
+
+            var eps: [TVMazeEpisodeInfo] = []
+            if let epArr = embedded?["episodes"] as? [[String: Any]] {
+                for ep in epArr {
+                    guard let s = ep["season"] as? Int,
+                          let n = ep["number"] as? Int,
+                          let epName = ep["name"] as? String else { continue }
+                    let epImg = ((ep["image"] as? [String: Any])?["original"] as? String)
+                        ?? ((ep["image"] as? [String: Any])?["medium"] as? String)
+                    eps.append(TVMazeEpisodeInfo(
+                        season: s,
+                        number: n,
+                        name: epName,
+                        summary: stripHTML(ep["summary"] as? String),
+                        stillURL: epImg
+                    ))
+                }
+            }
+
+            return TVMazeShowResult(
+                showName: name,
+                year: year,
+                genres: genres,
+                rating: rating,
+                summary: summary,
+                posterURL: posterURL,
+                backdropURL: backdropURL,
+                episodes: eps
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - IMDb Suggestion API
+    private func fetchIMDbSuggestion(title: String, year: Int?, preferTV: Bool) async -> EnrichedMetadata? {
+        let cleaned = title.lowercased()
+            .replacingOccurrences(of: #"[^\p{L}\p{N}\s]"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "  +", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let encoded = cleaned.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/x/\(encoded).json") else { return nil }
 
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            var req = URLRequest(url: url)
+            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await URLSession.shared.data(for: req)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = json["results"] as? [[String: Any]],
-                  let first = results.first else { return nil }
+                  let results = json["d"] as? [[String: Any]] else { return nil }
+
+            let candidates = results.filter { item in
+                let qid = (item["qid"] as? String) ?? ""
+                return preferTV ? (qid == "tvSeries" || qid == "tvMiniSeries" || qid == "movie")
+                                : (qid == "movie" || qid == "tvMovie" || qid == "tvSeries")
+            }
+            let best = candidates.first(where: { item in
+                if let year, let y = item["y"] as? Int { return y == year }
+                return (item["i"] as? [String: Any])?["imageUrl"] != nil
+            }) ?? candidates.first ?? results.first
+
+            guard let match = best else { return nil }
             var res = EnrichedMetadata()
-            res.overview = (first["longDescription"] as? String) ?? (first["shortDescription"] as? String)
-            if let genre = first["primaryGenreName"] as? String {
-                res.genres = [genre]
-            }
-            res.contentRating = first["contentAdvisoryRating"] as? String
-            if let release = first["releaseDate"] as? String, release.count >= 4 {
-                res.year = Int(release.prefix(4))
-            }
-            if let art = first["artworkUrl100"] as? String {
-                res.posterURLString = art
-                    .replacingOccurrences(of: "100x100bb", with: "600x900bb")
-                    .replacingOccurrences(of: "100x100", with: "600x900")
+            res.title = match["l"] as? String
+            res.year = match["y"] as? Int
+            if let rawImg = (match["i"] as? [String: Any])?["imageUrl"] as? String {
+                res.posterURLString = rawImg.replacingOccurrences(of: "._V1_.jpg", with: "._V1_UX800_.jpg")
             }
             return res
         } catch {
             return nil
         }
+    }
+
+    // MARK: - Wikipedia Search + Summary
+    private func fetchWikipediaSummary(title: String, year: Int?, isTV: Bool) async -> EnrichedMetadata? {
+        let query = year.map { "\(title) \($0) \(isTV ? "TV series" : "film")" } ?? "\(title) \(isTV ? "TV series" : "film")"
+        guard let encodedQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let searchURL = URL(string: "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=\(encodedQ)&srlimit=1&format=json") else { return nil }
+
+        do {
+            var req = URLRequest(url: searchURL)
+            req.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let queryObj = json["query"] as? [String: Any],
+                  let hits = queryObj["search"] as? [[String: Any]],
+                  let pageTitle = hits.first?["title"] as? String,
+                  let encodedTitle = pageTitle.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let sumURL = URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(encodedTitle)") else { return nil }
+
+            var req2 = URLRequest(url: sumURL)
+            req2.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            let (sData, _) = try await URLSession.shared.data(for: req2)
+            guard let sJson = try JSONSerialization.jsonObject(with: sData) as? [String: Any] else { return nil }
+
+            var res = EnrichedMetadata()
+            res.overview = sJson["extract"] as? String
+            res.posterURLString = ((sJson["originalimage"] as? [String: Any])?["source"] as? String)
+                ?? ((sJson["thumbnail"] as? [String: Any])?["source"] as? String)
+            return res
+        } catch {
+            return nil
+        }
+    }
+
+    private func stripHTML(_ html: String?) -> String? {
+        guard let html, !html.isEmpty else { return nil }
+        return html
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func safeKey(_ raw: String) -> String {

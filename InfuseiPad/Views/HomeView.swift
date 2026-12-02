@@ -5,47 +5,38 @@ struct HomeView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var showFolderPicker = false
     @State private var showVideoPicker = false
-
-    private let favoritesData: [(title: String, icon: String, filter: BrowseFilter)] = [
-        ("Library", "play.square.stack", .recentlyAdded),
-        ("Movies", "film", .movies),
-        ("TV Shows", "tv", .tvShows),
-        ("Unwatched", "eye.slash", .unwatched),
-        ("Playlists", "text.badge.plus", .favorites),
-        ("Favorites", "star.fill", .favorites),
-    ]
+    @State private var gridColumnsCount: Int = 6
 
     var onSelectBrowseFilter: (BrowseFilter) -> Void
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 22) {
                 headerRow
 
-                if store.items.isEmpty {
+                if store.unifiedEntries.isEmpty {
                     emptyWelcomeView
                 } else {
-                    if !store.upNextItems.isEmpty {
-                        upNextSection
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: 16), count: gridColumnsCount)
+                    LazyVGrid(columns: cols, spacing: 22) {
+                        ForEach(store.unifiedEntries) { entry in
+                            Button {
+                                store.selectedDetailItem = entry.primaryItem
+                            } label: {
+                                PosterCardView(
+                                    entry: entry,
+                                    showUnwatchedBadge: store.settings.showWatchedIndicators,
+                                    showFilename: store.settings.showFilenames
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-
-                    favoritesSection
-
-                    if !store.recentlyAddedItems.isEmpty {
-                        posterShelf(title: "Recently Added", items: store.recentlyAddedItems, filter: .recentlyAdded)
-                    }
-
-                    if !store.movieItems.isEmpty {
-                        posterShelf(title: "Movies", items: store.movieItems, filter: .movies)
-                    }
-
-                    if !store.tvShowItems.isEmpty {
-                        posterShelf(title: "TV Shows", items: store.tvShowItems, filter: .tvShows)
-                    }
+                    .padding(.horizontal, 28)
                 }
             }
             .padding(.top, 16)
-            .padding(.bottom, 110) // clearance for floating pill tab bar
+            .padding(.bottom, 110)
         }
         .background(InfuseTheme.oledBlack.ignoresSafeArea())
         .fileImporter(
@@ -76,8 +67,29 @@ struct HomeView: View {
 
             Spacer()
 
-            // Top-right frosted capsule pill (Sort + Refresh)
-            HStack(spacing: 18) {
+            // Top-right frosted capsule pill (+ Add, Grid, Sort, Refresh)
+            HStack(spacing: 16) {
+                Menu {
+                    Button { showFolderPicker = true } label: {
+                        Label("Add Folder", systemImage: "folder.badge.plus")
+                    }
+                    Button { showVideoPicker = true } label: {
+                        Label("Open Video File", systemImage: "film")
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(InfuseTheme.orange)
+                }
+
+                Button {
+                    gridColumnsCount = (gridColumnsCount == 6) ? 4 : 6
+                } label: {
+                    Image(systemName: gridColumnsCount == 6 ? "square.grid.2x2" : "square.grid.3x3")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+
                 Menu {
                     ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
                         Button {
@@ -114,84 +126,6 @@ struct HomeView: View {
             .padding(.vertical, 10)
             .background(InfuseTheme.surfaceCard.opacity(0.92), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
-        }
-        .padding(.horizontal, 28)
-    }
-
-    private var upNextSection: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 18) {
-                ForEach(store.upNextItems) { item in
-                    UpNextCardView(item: item, width: 328) {
-                        store.playItem(item)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        store.selectedDetailItem = item
-                    }
-                }
-            }
-            .padding(.horizontal, 28)
-        }
-    }
-
-    private var favoritesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: "Favorites") {
-                onSelectBrowseFilter(.favorites)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(Array(favoritesData.enumerated()), id: \.offset) { idx, entry in
-                        Button {
-                            onSelectBrowseFilter(entry.filter)
-                        } label: {
-                            FavoriteTileView(title: entry.title, systemImage: entry.icon, gradientIndex: idx)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 28)
-            }
-        }
-    }
-
-    private func posterShelf(title: String, items: [MediaItem], filter: BrowseFilter) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: title) {
-                onSelectBrowseFilter(filter)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(items.prefix(20)) { item in
-                        Button {
-                            store.selectedDetailItem = item
-                        } label: {
-                            PosterCardView(
-                                item: item,
-                                showUnwatchedBadge: store.settings.showWatchedIndicators,
-                                width: 142
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 28)
-            }
-        }
-    }
-
-    private func sectionHeader(title: String, onSeeAll: @escaping () -> Void) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(InfuseTheme.textPrimary)
-            Spacer()
-            Button("See All", action: onSeeAll)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(InfuseTheme.orange)
         }
         .padding(.horizontal, 28)
     }

@@ -72,6 +72,7 @@ struct MediaItem: Identifiable, Codable, Equatable {
     var backdropPath: String?
     var posterURLString: String?
     var backdropURLString: String?
+    var episodeStillURLString: String?
     var localFileURLString: String?
     var streamURLString: String?
     var streamHeaders: [String: String]?
@@ -119,6 +120,137 @@ struct MediaItem: Identifiable, Codable, Equatable {
         if let local = localFileURLString, let u = URL(string: local) { return u }
         if let stream = streamURLString, let u = URL(string: stream) { return u }
         return nil
+    }
+}
+
+struct SeriesGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let episodes: [MediaItem]
+
+    var seasons: [Int] {
+        Array(Set(episodes.compactMap { $0.season })).sorted()
+    }
+
+    var episodeCount: Int { episodes.count }
+
+    var unwatchedCount: Int {
+        episodes.filter { !$0.isWatched }.count
+    }
+
+    var isWatched: Bool {
+        unwatchedCount == 0
+    }
+
+    var isFavorite: Bool {
+        episodes.contains(where: { $0.isFavorite })
+    }
+
+    var representative: MediaItem {
+        if let inProg = episodes
+            .filter({ $0.isInProgress })
+            .sorted(by: { ($0.lastPlayed ?? $0.dateAdded) > ($1.lastPlayed ?? $1.dateAdded) })
+            .first {
+            return inProg
+        }
+        if let nextUnwatched = episodes.first(where: { !$0.isWatched }) {
+            return nextUnwatched
+        }
+        return episodes[0]
+    }
+
+    var year: Int? {
+        episodes.compactMap { $0.year }.first
+    }
+
+    var dateAdded: Date {
+        episodes.map { $0.dateAdded }.max() ?? Date()
+    }
+
+    var genres: [String] {
+        Array(Set(episodes.flatMap { $0.genres })).sorted()
+    }
+
+    var subtitleLine: String {
+        let sCount = max(1, seasons.count)
+        let sWord = sCount == 1 ? "Season" : "Seasons"
+        let eWord = episodes.count == 1 ? "Episode" : "Episodes"
+        return "\(sCount) \(sWord) · \(episodes.count) \(eWord)"
+    }
+}
+
+enum LibraryEntry: Identifiable, Equatable {
+    case movie(MediaItem)
+    case series(SeriesGroup)
+
+    var id: String {
+        switch self {
+        case .movie(let m): return m.id
+        case .series(let s): return "series_\(s.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .movie(let m): return m.title
+        case .series(let s): return s.title
+        }
+    }
+
+    var subtitleLine: String {
+        switch self {
+        case .movie(let m): return m.subtitleLine
+        case .series(let s): return s.subtitleLine
+        }
+    }
+
+    var year: Int? {
+        switch self {
+        case .movie(let m): return m.year
+        case .series(let s): return s.year
+        }
+    }
+
+    var dateAdded: Date {
+        switch self {
+        case .movie(let m): return m.dateAdded
+        case .series(let s): return s.dateAdded
+        }
+    }
+
+    var isWatched: Bool {
+        switch self {
+        case .movie(let m): return m.isWatched
+        case .series(let s): return s.isWatched
+        }
+    }
+
+    var isFavorite: Bool {
+        switch self {
+        case .movie(let m): return m.isFavorite
+        case .series(let s): return s.isFavorite
+        }
+    }
+
+    var genres: [String] {
+        switch self {
+        case .movie(let m): return m.genres
+        case .series(let s): return s.genres
+        }
+    }
+
+    var primaryItem: MediaItem {
+        switch self {
+        case .movie(let m): return m
+        case .series(let s): return s.representative
+        }
+    }
+
+    var episodeCountBadge: Int? {
+        switch self {
+        case .movie: return nil
+        case .series(let s): return s.episodeCount
+        }
     }
 }
 

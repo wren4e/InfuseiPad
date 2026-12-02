@@ -6,6 +6,7 @@ struct MediaDetailView: View {
     var onBack: () -> Void
 
     @State private var expandOverview = false
+    @State private var selectedSeason: Int?
 
     private var currentItem: MediaItem {
         store.items.first(where: { $0.id == item.id }) ?? item
@@ -14,6 +15,18 @@ struct MediaDetailView: View {
     private var relatedEpisodes: [MediaItem] {
         guard currentItem.mediaType == .episode else { return [] }
         return store.episodesForSeries(of: currentItem)
+    }
+
+    private var availableSeasons: [Int] {
+        Array(Set(relatedEpisodes.compactMap { $0.season })).sorted()
+    }
+
+    private var activeSeason: Int {
+        selectedSeason ?? currentItem.season ?? availableSeasons.first ?? 1
+    }
+
+    private var seasonEpisodes: [MediaItem] {
+        relatedEpisodes.filter { ($0.season ?? 1) == activeSeason }
     }
 
     var body: some View {
@@ -86,7 +99,6 @@ struct MediaDetailView: View {
                 }
                 .clipped()
 
-            // Smooth bottom black fade scrim matching appstore-02-movie-detail.jpg
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.25),
@@ -98,7 +110,6 @@ struct MediaDetailView: View {
             )
             .frame(height: 520)
 
-            // Two-column Detail Header Overlay
             HStack(alignment: .bottom, spacing: 36) {
                 leftActionColumn
                     .frame(width: 260)
@@ -113,14 +124,12 @@ struct MediaDetailView: View {
 
     private var leftActionColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Bold condensed title wordmark
             Text((currentItem.seriesTitle ?? currentItem.title).uppercased())
                 .font(.system(size: 28, weight: .black, design: .default))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
 
-            // Progress-filled Resume / Play Pill Button (exact match to Mad Men detail)
             Button {
                 store.playItem(currentItem)
             } label: {
@@ -153,7 +162,6 @@ struct MediaDetailView: View {
             }
             .buttonStyle(.plain)
 
-            // 5 Circular Action Buttons
             HStack(spacing: 0) {
                 circleActionButton(
                     icon: currentItem.isWatched ? "eye.fill" : "eye",
@@ -222,7 +230,6 @@ struct MediaDetailView: View {
                 }
             }
 
-            // Technical & Editorial Metadata Line
             HStack(spacing: 12) {
                 if !currentItem.formattedDuration.isEmpty {
                     Text(currentItem.formattedDuration)
@@ -250,11 +257,10 @@ struct MediaDetailView: View {
             .font(.system(size: 13))
             .foregroundStyle(InfuseTheme.textSecondary)
 
-            // Rating Badges Row
             HStack(spacing: 16) {
                 if let rating = currentItem.ratingText {
                     HStack(spacing: 6) {
-                        Text("TMDB")
+                        Text("RATING")
                             .font(.system(size: 10, weight: .heavy))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 6)
@@ -281,30 +287,76 @@ struct MediaDetailView: View {
     private var lowerContentSection: some View {
         VStack(alignment: .leading, spacing: 24) {
             if !relatedEpisodes.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Season \(currentItem.season ?? 1)")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 32)
+                VStack(alignment: .leading, spacing: 14) {
+                    // Season selector pills
+                    HStack(spacing: 10) {
+                        ForEach(availableSeasons, id: \.self) { season in
+                            let active = (season == activeSeason)
+                            Button {
+                                selectedSeason = season
+                            } label: {
+                                Text("Season \(season)")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(active ? .black : .white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(active ? Color.white : InfuseTheme.surfaceCard, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                        Text("\(seasonEpisodes.count) Episodes")
+                            .font(.system(size: 13))
+                            .foregroundStyle(InfuseTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 32)
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 16) {
-                            ForEach(relatedEpisodes) { ep in
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(seasonEpisodes) { ep in
                                 Button {
+                                    store.selectedDetailItem = ep
                                     store.playItem(ep)
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ArtworkImageView(item: ep, isBackdrop: true)
-                                            .frame(width: 240, height: 135)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 12)
-                                                    .strokeBorder(ep.id == currentItem.id ? InfuseTheme.orange : Color.white.opacity(0.1), lineWidth: ep.id == currentItem.id ? 2 : 0.6)
-                                            )
-                                        Text(ep.subtitleLine)
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 7) {
+                                        ZStack(alignment: .bottomLeading) {
+                                            Color.clear
+                                                .frame(width: 240, height: 135)
+                                                .overlay {
+                                                    ArtworkImageView(item: ep, isBackdrop: true, preferEpisodeStill: true)
+                                                }
+                                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 12)
+                                                        .strokeBorder(ep.id == currentItem.id ? InfuseTheme.orange : Color.white.opacity(0.1), lineWidth: ep.id == currentItem.id ? 2 : 0.6)
+                                                )
+
+                                            if ep.progress > 0 {
+                                                InfuseProgressBar(progress: ep.progress, height: 3)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.bottom, 6)
+                                            }
+                                        }
+
+                                        HStack {
+                                            Text(ep.subtitleLine)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            if ep.isWatched {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 13))
+                                                    .foregroundStyle(InfuseTheme.orange)
+                                            }
+                                        }
+
+                                        if let epOverview = ep.overview, !epOverview.isEmpty {
+                                            Text(epOverview)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(InfuseTheme.textSecondary)
+                                                .lineLimit(2)
+                                        }
                                     }
                                     .frame(width: 240, alignment: .leading)
                                 }
@@ -316,7 +368,6 @@ struct MediaDetailView: View {
                 }
             }
 
-            // File Details Box
             VStack(alignment: .leading, spacing: 12) {
                 Text("File Details")
                     .font(.system(size: 18, weight: .bold))
@@ -369,6 +420,9 @@ struct MediaDetailView: View {
     private var playButtonTitle: String {
         if currentItem.isInProgress {
             return "Resume \(formatTimestamp(currentItem.watchedSeconds))"
+        }
+        if currentItem.mediaType == .episode, let s = currentItem.season, let e = currentItem.episode {
+            return "Play S\(s) · E\(e)"
         }
         return "Play"
     }

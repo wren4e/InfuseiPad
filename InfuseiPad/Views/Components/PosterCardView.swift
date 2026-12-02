@@ -3,28 +3,35 @@ import SwiftUI
 struct ArtworkImageView: View {
     let item: MediaItem
     let isBackdrop: Bool
+    var preferEpisodeStill: Bool = false
 
     var body: some View {
         Group {
-            if isBackdrop, let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+            if preferEpisodeStill, let still = item.episodeStillURLString, let url = URL(string: still) {
+                remoteImage(url)
+            } else if isBackdrop, let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
-            } else if let urlStr = isBackdrop ? (item.backdropURLString ?? item.posterURLString) : (item.posterURLString ?? item.backdropURLString),
+            } else if let urlStr = isBackdrop ? (item.backdropURLString ?? item.episodeStillURLString ?? item.posterURLString) : (item.posterURLString ?? item.backdropURLString),
                       let url = URL(string: urlStr) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        fallbackArtwork
-                    }
-                }
+                remoteImage(url)
             } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
             } else {
+                fallbackArtwork
+            }
+        }
+    }
+
+    private func remoteImage(_ url: URL) -> some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            default:
                 fallbackArtwork
             }
         }
@@ -46,7 +53,7 @@ struct ArtworkImageView: View {
                 Image(systemName: item.mediaType == .episode ? "tv" : "film")
                     .font(.system(size: isBackdrop ? 28 : 22, weight: .light))
                     .foregroundStyle(Color.white.opacity(0.28))
-                Text(item.title)
+                Text(item.seriesTitle ?? item.title)
                     .font(.system(size: isBackdrop ? 16 : 13, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.88))
                     .multilineTextAlignment(.center)
@@ -65,11 +72,44 @@ struct ArtworkImageView: View {
     }
 }
 
-/// Portrait 2:3 movie/show poster card matching Infuse 8 Home & Search grid
+/// Portrait 2:3 movie or unified TV series poster card
 struct PosterCardView: View {
     let item: MediaItem
+    let displayTitle: String
+    let displaySubtitle: String
+    let isWatched: Bool
+    var episodeCountBadge: Int? = nil
     var showUnwatchedBadge: Bool = true
     var width: CGFloat? = nil
+
+    init(
+        entry: LibraryEntry,
+        showUnwatchedBadge: Bool = true,
+        showFilename: Bool = false,
+        width: CGFloat? = nil
+    ) {
+        self.item = entry.primaryItem
+        self.displayTitle = (showFilename && entry.episodeCountBadge == nil) ? entry.primaryItem.originalFilename : entry.title
+        self.displaySubtitle = entry.subtitleLine
+        self.isWatched = entry.isWatched
+        self.episodeCountBadge = entry.episodeCountBadge
+        self.showUnwatchedBadge = showUnwatchedBadge
+        self.width = width
+    }
+
+    init(
+        item: MediaItem,
+        showUnwatchedBadge: Bool = true,
+        width: CGFloat? = nil
+    ) {
+        self.item = item
+        self.displayTitle = item.title
+        self.displaySubtitle = item.subtitleLine
+        self.isWatched = item.isWatched
+        self.episodeCountBadge = nil
+        self.showUnwatchedBadge = showUnwatchedBadge
+        self.width = width
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -87,114 +127,43 @@ struct PosterCardView: View {
                             .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
                     )
 
-                if showUnwatchedBadge && !item.isWatched {
+                if showUnwatchedBadge && !isWatched {
                     UnwatchedCornerTriangle()
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                if let count = episodeCountBadge, count > 1 {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Text("\(count) EP")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.72), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+                            Spacer()
+                        }
+                        .padding(7)
+                    }
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
+                Text(displayTitle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(InfuseTheme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text(item.subtitleLine)
+                Text(displaySubtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(InfuseTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(width: width, alignment: .leading)
-        }
-    }
-}
-
-/// Landscape 16:9 Up Next / Hero card matching Infuse 8 top carousel
-struct UpNextCardView: View {
-    let item: MediaItem
-    var width: CGFloat = 330
-    var onPlay: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                ArtworkImageView(item: item, isBackdrop: true)
-                    .frame(width: width, height: width * 9.0 / 16.0)
-                    .background(InfuseTheme.surfaceCard)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                    )
-
-                // Frosted circular play overlay
-                Button(action: onPlay) {
-                    ZStack {
-                        Circle()
-                            .fill(.ultraThinMaterial)
-                            .frame(width: 54, height: 54)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
-                            )
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .offset(x: 2)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-
-            if item.progress > 0 {
-                InfuseProgressBar(progress: item.progress, height: 3)
-                    .frame(width: width)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.seriesTitle ?? item.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(InfuseTheme.textPrimary)
-                    .lineLimit(1)
-                Text(item.subtitleLine)
-                    .font(.system(size: 12))
-                    .foregroundStyle(InfuseTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            .frame(width: width, alignment: .leading)
-        }
-    }
-}
-
-/// Gradient Favorites category tile matching Infuse 8 Favorites row
-struct FavoriteTileView: View {
-    let title: String
-    let systemImage: String
-    let gradientIndex: Int
-    var width: CGFloat = 178
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ZStack {
-                InfuseTheme.favoriteGradient(for: gradientIndex)
-                Image(systemName: systemImage)
-                    .font(.system(size: 32, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-            }
-            .frame(width: width, height: width * 0.56)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-            )
-
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(InfuseTheme.textPrimary)
-                .lineLimit(1)
         }
     }
 }

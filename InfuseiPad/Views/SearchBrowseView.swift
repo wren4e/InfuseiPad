@@ -20,36 +20,41 @@ struct SearchBrowseView: View {
     @State private var scopeFilter: Int = 0 // 0 = All, 1 = Local
     @State private var gridColumnsCount: Int = 6
 
-    private var filteredItems: [MediaItem] {
-        var list: [MediaItem]
+    private var filteredEntries: [LibraryEntry] {
+        var list = store.unifiedEntries
+
         switch selectedFilter {
         case .all, .recentlyAdded:
-            list = store.recentlyAddedItems
+            break
         case .movies:
-            list = store.movieItems
+            list = list.filter {
+                if case .movie = $0 { return true }
+                return false
+            }
         case .tvShows:
-            list = store.tvShowItems
+            list = list.filter {
+                if case .series = $0 { return true }
+                return false
+            }
         case .unwatched:
-            list = store.unwatchedItems
+            list = list.filter { !$0.isWatched }
         case .favorites:
-            list = store.favoriteItems
+            list = list.filter { $0.isFavorite }
         case .byGenre:
             if let g = selectedGenre {
-                list = store.items.filter { $0.genres.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) }
-            } else {
-                list = store.items
+                list = list.filter { $0.genres.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) }
             }
         }
 
         if scopeFilter == 1 {
-            list = list.filter { $0.localFileURLString != nil }
+            list = list.filter { $0.primaryItem.localFileURLString != nil }
         }
 
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
             list = list.filter {
                 $0.title.localizedCaseInsensitiveContains(q) ||
-                $0.originalFilename.localizedCaseInsensitiveContains(q) ||
+                $0.primaryItem.originalFilename.localizedCaseInsensitiveContains(q) ||
                 $0.genres.contains(where: { $0.localizedCaseInsensitiveContains(q) })
             }
         }
@@ -81,7 +86,6 @@ struct SearchBrowseView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 16)
 
-            // Pill Search Input
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(InfuseTheme.textSecondary)
@@ -130,7 +134,6 @@ struct SearchBrowseView: View {
 
     private var rightMainPane: some View {
         VStack(spacing: 14) {
-            // Top Bar
             HStack {
                 if selectedFilter == .byGenre && selectedGenre != nil {
                     Button {
@@ -217,7 +220,7 @@ struct SearchBrowseView: View {
 
     private var posterGrid: some View {
         Group {
-            if filteredItems.isEmpty {
+            if filteredEntries.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "film.stack")
                         .font(.system(size: 40))
@@ -231,13 +234,14 @@ struct SearchBrowseView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: gridColumnsCount)
                     LazyVGrid(columns: cols, spacing: 20) {
-                        ForEach(filteredItems) { item in
+                        ForEach(filteredEntries) { entry in
                             Button {
-                                store.selectedDetailItem = item
+                                store.selectedDetailItem = entry.primaryItem
                             } label: {
                                 PosterCardView(
-                                    item: item,
-                                    showUnwatchedBadge: store.settings.showWatchedIndicators
+                                    entry: entry,
+                                    showUnwatchedBadge: store.settings.showWatchedIndicators,
+                                    showFilename: store.settings.showFilenames
                                 )
                             }
                             .buttonStyle(.plain)
