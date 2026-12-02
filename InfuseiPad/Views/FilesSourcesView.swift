@@ -7,6 +7,7 @@ struct FilesSourcesView: View {
     enum RightPaneMode: Equatable {
         case addShare
         case browseSource(UUID)
+        case recycleBin
     }
 
     @State private var mode: RightPaneMode = .addShare
@@ -31,6 +32,9 @@ struct FilesSourcesView: View {
                 .padding(.trailing, 14)
         }
         .background(InfuseTheme.oledBlack.ignoresSafeArea())
+        .infuseBackSwipe(isEnabled: mode != .addShare) {
+            mode = .addShare
+        }
         .fileImporter(
             isPresented: $showFolderPicker,
             allowedContentTypes: [.folder],
@@ -102,6 +106,27 @@ struct FilesSourcesView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            // Recycle Bin Row
+            let isTrashSelected = (mode == .recycleBin)
+            Button {
+                mode = .recycleBin
+            } label: {
+                HStack(spacing: 12) {
+                    protocolIcon(text: "BIN", color: Color(red: 0.72, green: 0.18, blue: 0.24), systemIcon: "trash.fill")
+                    Text("Recycle Bin")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(store.trashedItems.count)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(InfuseTheme.textSecondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(isTrashSelected ? InfuseTheme.surfaceSelected : Color.clear)
+            }
+            .buttonStyle(.plain)
 
             Divider().background(InfuseTheme.hairline)
 
@@ -217,6 +242,99 @@ struct FilesSourcesView: View {
                 sourceBrowserPane(source: source)
             } else {
                 addSharePane
+            }
+        case .recycleBin:
+            recycleBinPane
+        }
+    }
+
+    private var recycleBinPane: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Recycle Bin")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                if !store.trashedItems.isEmpty {
+                    Button {
+                        store.emptyRecycleBin()
+                    } label: {
+                        Label("Empty Bin", systemImage: "trash.slash")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .infuseGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+
+            if store.trashedItems.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 42))
+                        .foregroundStyle(InfuseTheme.textMuted)
+                    Text("Recycle Bin is empty")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(InfuseTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        ForEach(store.trashedItems) { record in
+                            HStack(spacing: 14) {
+                                Image(systemName: record.item.mediaType == .episode ? "tv" : "film")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(InfuseTheme.textSecondary)
+                                    .frame(width: 44, height: 44)
+                                    .background(InfuseTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.item.seriesTitle ?? record.item.title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("\(record.item.originalFilename) · \(record.movedToSystemTrash ? "Files → Recently Deleted" : "Dim Recycle Bin")")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(InfuseTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                Button("Restore") {
+                                    store.restoreFromRecycleBin(record)
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(InfuseTheme.orange)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(InfuseTheme.orange.opacity(0.14), in: Capsule())
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    store.permanentlyDeleteFromRecycleBin(record)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 20))
+                                        .foregroundStyle(.red.opacity(0.85))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+
+                            Divider().background(InfuseTheme.hairline).padding(.leading, 74)
+                        }
+                    }
+                    .infuseCardSurface(cornerRadius: 14)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 130)
+                }
             }
         }
     }

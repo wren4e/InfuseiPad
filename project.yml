@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "7"
 
 targets:
   InfuseiPad:
@@ -37,7 +37,7 @@ targets:
         CFBundleDisplayName: "Dim"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        UILaunchScreen: {}
+        UILaunchStoryboardName: LaunchScreen
         UIUserInterfaceStyle: "Dark"
         UIStatusBarStyle: "UIStatusBarStyleLightContent"
         UIViewControllerBasedStatusBarAppearance: true

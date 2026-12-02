@@ -114,21 +114,19 @@ private struct CachedRemoteImage<Placeholder: View>: View {
 }
 
 /// Renders a movie/series official transparent ClearLogo PNG if available (no opaque background),
-/// falling back cleanly to the bold uppercase title typography.
+/// trimmed for uniform visual size and horizontally centered over the Play/Resume button.
 struct TitleLogoView: View {
     let item: MediaItem
     var maxWidth: CGFloat = 320
-    var maxHeight: CGFloat = 86
+    var maxHeight: CGFloat = 104
 
     @State private var logoImage: UIImage?
     @State private var checkedURLString: String?
 
     var body: some View {
         let syncCandidate: UIImage? = {
-            if let urlStr = item.logoURLString, let url = URL(string: urlStr),
-               let mem = ArtworkCache.shared.memoryImage(for: url),
-               ArtworkCache.shared.isTransparentLogo(mem) {
-                return mem
+            if let urlStr = item.logoURLString, let url = URL(string: urlStr) {
+                return ArtworkCache.shared.memoryTrimmedLogo(for: url)
             }
             return nil
         }()
@@ -137,16 +135,22 @@ struct TitleLogoView: View {
 
         Group {
             if let activeLogo {
+                let aspect = activeLogo.size.width / max(1, activeLogo.size.height)
+                let boxWidth = aspect > 2.8 ? min(maxWidth * 1.15, 368) : maxWidth
                 Image(uiImage: activeLogo)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .leading)
-                    .shadow(color: .black.opacity(0.65), radius: 10, y: 3)
+                    .frame(maxWidth: boxWidth, maxHeight: maxHeight, alignment: .bottom)
+                    .frame(width: boxWidth, alignment: .center)
+                    .shadow(color: .black.opacity(0.68), radius: 10, y: 3)
             } else {
                 Text((item.seriesTitle ?? item.title).uppercased())
-                    .font(.system(size: 28, weight: .black, design: .default))
+                    .font(.system(size: 32, weight: .black, design: .default))
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
                     .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: maxWidth, alignment: .center)
                     .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
             }
         }
@@ -157,9 +161,9 @@ struct TitleLogoView: View {
             }
             if checkedURLString == urlStr, logoImage != nil { return }
             checkedURLString = urlStr
-            if let img = await ArtworkCache.shared.image(for: url),
-               ArtworkCache.shared.isTransparentLogo(img) {
-                logoImage = img
+            if let raw = await ArtworkCache.shared.image(for: url),
+               let trimmed = ArtworkCache.shared.trimmedTransparentLogo(for: url, rawImage: raw) {
+                logoImage = trimmed
             } else {
                 logoImage = nil
             }

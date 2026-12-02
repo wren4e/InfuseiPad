@@ -86,6 +86,9 @@ struct SearchBrowseView: View {
                 .padding(.top, 20)
             }
         }
+        .infuseBackSwipe(isEnabled: selectedFilter == .byGenre && selectedGenre != nil) {
+            selectedGenre = nil
+        }
     }
 
     private var leftSidebar: some View {

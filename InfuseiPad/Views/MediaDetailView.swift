@@ -8,6 +8,8 @@ struct MediaDetailView: View {
     @State private var expandOverview = false
     @State private var selectedSeason: Int?
     @State private var showMoreMenu = false
+    @State private var showDeleteAlert = false
+    @State private var deleteTargets: [MediaItem] = []
 
     private var currentItem: MediaItem {
         store.items.first(where: { $0.id == item.id }) ?? item
@@ -55,10 +57,10 @@ struct MediaDetailView: View {
                     showMoreMenu = true
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 27, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .infuseGlass(in: Circle())
+                        .frame(width: 64, height: 64)
+                        .infuseGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -74,8 +76,52 @@ struct MediaDetailView: View {
                 Button("Refresh Metadata") {
                     Task { await store.enrichItemMetadata(itemId: currentItem.id) }
                 }
+                if currentItem.localFileURLString != nil {
+                    if relatedEpisodes.count > 1 {
+                        Button("Move Episode to Recycle Bin", role: .destructive) {
+                            deleteTargets = [currentItem]
+                            showDeleteAlert = true
+                        }
+                        Button("Move Series to Recycle Bin (\(relatedEpisodes.count))", role: .destructive) {
+                            deleteTargets = relatedEpisodes
+                            showDeleteAlert = true
+                        }
+                    } else {
+                        Button("Move File to Recycle Bin", role: .destructive) {
+                            deleteTargets = [currentItem]
+                            showDeleteAlert = true
+                        }
+                    }
+                } else {
+                    Button("Remove from Library", role: .destructive) {
+                        deleteTargets = relatedEpisodes.count > 1 ? relatedEpisodes : [currentItem]
+                        showDeleteAlert = true
+                    }
+                }
                 Button("Cancel", role: .cancel) {}
             }
+            .alert("Move to Recycle Bin?", isPresented: $showDeleteAlert) {
+                Button("Move to Recycle Bin", role: .destructive) {
+                    let targets = deleteTargets
+                    let remainingAfter = relatedEpisodes.filter { ep in !targets.contains(where: { $0.id == ep.id }) }
+                    _ = store.moveToRecycleBin(targets)
+                    if remainingAfter.isEmpty {
+                        onBack()
+                    } else {
+                        store.selectedDetailItem = remainingAfter.first
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if deleteTargets.count > 1 {
+                    Text("\(deleteTargets.count) files will be moved to the Recycle Bin.")
+                } else if let target = deleteTargets.first {
+                    Text("\"\(target.originalFilename)\" will be removed from your library and moved to the Recycle Bin.")
+                }
+            }
+        }
+        .infuseBackSwipe(interactiveSlide: true) {
+            onBack()
         }
     }
 
@@ -114,8 +160,8 @@ struct MediaDetailView: View {
     }
 
     private var leftActionColumn: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TitleLogoView(item: currentItem, maxWidth: 320, maxHeight: 84)
+        VStack(alignment: .center, spacing: 16) {
+            TitleLogoView(item: currentItem, maxWidth: 320, maxHeight: 104)
 
             InfusePlayCapsuleButton(item: currentItem) {
                 store.playItem(currentItem)

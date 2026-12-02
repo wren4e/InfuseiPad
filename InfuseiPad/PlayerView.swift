@@ -163,6 +163,9 @@ struct PlayerView: View {
             }
         }
         .statusBarHidden(!showControls)
+        .infuseBackSwipe(isEnabled: true, edgeThreshold: 36) {
+            exitPlayer()
+        }
         .onAppear {
             scheduleAutoHide()
         }
@@ -628,6 +631,9 @@ struct PlayerView: View {
     private func playerDragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 22)
             .onChanged { value in
+                if value.startLocation.x <= 36 && value.translation.width > 0 && abs(value.translation.width) > abs(value.translation.height) {
+                    return
+                }
                 if dragKind == .none {
                     let dx = abs(value.translation.width)
                     let dy = abs(value.translation.height)

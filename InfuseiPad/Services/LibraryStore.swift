@@ -5,6 +5,7 @@ import SwiftUI
 final class LibraryStore: ObservableObject {
     @Published var items: [MediaItem] = []
     @Published var sources: [SavedSource] = []
+    @Published var trashedItems: [TrashedMediaItem] = []
     @Published var settings: AppSettings = AppSettings()
     @Published var isScanning: Bool = false
     @Published var statusMessage: String?
@@ -27,9 +28,30 @@ final class LibraryStore: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
     }
 
+    private var recycleBinDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("InfuseiPad/RecycleBin", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     private struct PersistedState: Codable {
         var items: [MediaItem]
         var sources: [SavedSource]
+        var trashedItems: [TrashedMediaItem] = []
+
+        init(items: [MediaItem], sources: [SavedSource], trashedItems: [TrashedMediaItem]) {
+            self.items = items
+            self.sources = sources
+            self.trashedItems = trashedItems
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            items = try c.decodeIfPresent([MediaItem].self, forKey: .items) ?? []
+            sources = try c.decodeIfPresent([SavedSource].self, forKey: .sources) ?? []
+            trashedItems = try c.decodeIfPresent([TrashedMediaItem].self, forKey: .trashedItems) ?? []
+        }
     }
 
     init() {
@@ -62,10 +84,11 @@ final class LibraryStore: ObservableObject {
               let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         items = state.items
         sources = state.sources
+        trashedItems = state.trashedItems
     }
 
     func saveState() {
-        let state = PersistedState(items: items, sources: sources)
+        let state = PersistedState(items: items, sources: sources, trashedItems: trashedItems)
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: storeURL, options: .atomic)
         }
@@ -347,6 +370,125 @@ final class LibraryStore: ObservableObject {
         sources.removeAll { $0.id == source.id }
         items.removeAll { $0.sourceId == source.id }
         saveState()
+    }
+
+    // MARK: - Recycle Bin (iPadOS Trash / In-App Recycle Bin)
+    @discardableResult
+    func moveToRecycleBin(_ targets: [MediaItem]) -> Bool {
+        var movedAny = false
+        for target in targets {
+            var trashedURLString: String? = nil
+            var usedSystemTrash = false
+
+            if let localStr = target.localFileURLString, let fileURL = URL(string: localStr), fileURL.isFileURL {
+                let folderScope = startFolderScope(for: target)
+                let fileScope = fileURL.startAccessingSecurityScopedResource()
+                defer {
+                    if fileScope { fileURL.stopAccessingSecurityScopedResource() }
+                    if let folderScope { folderScope.stopAccessingSecurityScopedResource() }
+                }
+
+                if FileManager.default.fileExists(atPath: fileURL.path) {
+                    var resultingURL: NSURL?
+                    do {
+                        try FileManager.default.trashItem(at: fileURL, resultingItemURL: &resultingURL)
+                        usedSystemTrash = true
+                        trashedURLString = (resultingURL as URL?)?.absoluteString
+                        movedAny = true
+                    } catch {
+                        let dest = recycleBinDirectory.appendingPathComponent("\(UUID().uuidString)_\(fileURL.lastPathComponent)")
+                        do {
+                            try FileManager.default.moveItem(at: fileURL, to: dest)
+                            trashedURLString = dest.absoluteString
+                            movedAny = true
+                        } catch {
+                            statusMessage = "Could not delete file: \(error.localizedDescription)"
+                            continue
+                        }
+                    }
+                } else {
+                    movedAny = true
+                }
+            } else {
+                movedAny = true
+            }
+
+            let record = TrashedMediaItem(
+                item: target,
+                trashedFileURLString: trashedURLString,
+                movedToSystemTrash: usedSystemTrash,
+                deletedAt: Date()
+            )
+            trashedItems.insert(record, at: 0)
+            items.removeAll { $0.id == target.id }
+            if selectedDetailItem?.id == target.id {
+                selectedDetailItem = nil
+            }
+        }
+
+        for idx in sources.indices {
+            sources[idx].itemCount = items(for: sources[idx]).count
+        }
+        saveState()
+        return movedAny
+    }
+
+    func restoreFromRecycleBin(_ record: TrashedMediaItem) {
+        if let trashedStr = record.trashedFileURLString,
+           let trashedURL = URL(string: trashedStr),
+           trashedURL.isFileURL,
+           FileManager.default.fileExists(atPath: trashedURL.path),
+           let origStr = record.item.localFileURLString,
+           let origURL = URL(string: origStr),
+           origURL.isFileURL {
+            let folderScope = startFolderScope(for: record.item)
+            defer { if let folderScope { folderScope.stopAccessingSecurityScopedResource() } }
+            try? FileManager.default.moveItem(at: trashedURL, to: origURL)
+        }
+        if !items.contains(where: { $0.id == record.item.id }) {
+            items.append(record.item)
+        }
+        trashedItems.removeAll { $0.id == record.id }
+        for idx in sources.indices {
+            sources[idx].itemCount = items(for: sources[idx]).count
+        }
+        saveState()
+    }
+
+    func permanentlyDeleteFromRecycleBin(_ record: TrashedMediaItem) {
+        if let trashedStr = record.trashedFileURLString,
+           let trashedURL = URL(string: trashedStr),
+           trashedURL.isFileURL,
+           !record.movedToSystemTrash {
+            try? FileManager.default.removeItem(at: trashedURL)
+        }
+        trashedItems.removeAll { $0.id == record.id }
+        saveState()
+    }
+
+    func emptyRecycleBin() {
+        for record in trashedItems {
+            if let trashedStr = record.trashedFileURLString,
+               let trashedURL = URL(string: trashedStr),
+               trashedURL.isFileURL,
+               !record.movedToSystemTrash {
+                try? FileManager.default.removeItem(at: trashedURL)
+            }
+        }
+        trashedItems.removeAll()
+        saveState()
+    }
+
+    private func startFolderScope(for item: MediaItem) -> URL? {
+        guard let srcId = item.sourceId,
+              let src = sources.first(where: { $0.id == srcId }),
+              let data = src.bookmarkData else { return nil }
+        var stale = false
+        guard let folderURL = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
+              folderURL.startAccessingSecurityScopedResource() else {
+            return nil
+        }
+        return folderURL
     }
 
     // MARK: - Demo Preview Showcase (optional for immediate UI inspection)

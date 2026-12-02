@@ -298,6 +298,79 @@ struct InfuseBackButton: View {
     }
 }
 
+/// Interactive left-edge swipe-right gesture for navigating back across app menus.
+struct InfuseBackSwipeModifier: ViewModifier {
+    let isEnabled: Bool
+    let interactiveSlide: Bool
+    let edgeThreshold: CGFloat
+    let onBack: () -> Void
+
+    @State private var dragOffsetX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: interactiveSlide ? dragOffsetX : 0)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                    .onChanged { value in
+                        guard isEnabled,
+                              value.startLocation.x <= edgeThreshold,
+                              value.translation.width > 0,
+                              abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                            return
+                        }
+                        if interactiveSlide {
+                            dragOffsetX = value.translation.width
+                        }
+                    }
+                    .onEnded { value in
+                        guard isEnabled,
+                              value.startLocation.x <= edgeThreshold,
+                              value.translation.width > 0,
+                              abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                            if interactiveSlide && dragOffsetX != 0 {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    dragOffsetX = 0
+                                }
+                            }
+                            return
+                        }
+                        let shouldDismiss = value.translation.width > 95 || value.predictedEndTranslation.width > 180
+                        if shouldDismiss {
+                            if interactiveSlide {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    dragOffsetX = 0
+                                }
+                            }
+                            onBack()
+                        } else if interactiveSlide {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                dragOffsetX = 0
+                            }
+                        }
+                    }
+            )
+    }
+}
+
+extension View {
+    func infuseBackSwipe(
+        isEnabled: Bool = true,
+        interactiveSlide: Bool = false,
+        edgeThreshold: CGFloat = 56,
+        onBack: @escaping () -> Void
+    ) -> some View {
+        modifier(
+            InfuseBackSwipeModifier(
+                isEnabled: isEnabled,
+                interactiveSlide: interactiveSlide,
+                edgeThreshold: edgeThreshold,
+                onBack: onBack
+            )
+        )
+    }
+}
+
 /// Top-right orange unwatched corner triangle matching Infuse 8 poster cards
 struct UnwatchedCornerTriangle: View {
     var body: some View {

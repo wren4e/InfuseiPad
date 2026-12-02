@@ -7,7 +7,8 @@ struct MainTabView: View {
 
     @State private var dragX: CGFloat? = nil
     @State private var hoveredTab: AppTab? = nil
-    @State private var showDragTooltip: Bool = false
+    @State private var selectionFeedback = UISelectionFeedbackGenerator()
+    @Namespace private var glassNamespace
 
     private let tabs: [(tab: AppTab, icon: String, label: String)] = [
         (.home, "play.fill", "Home"),
@@ -16,9 +17,9 @@ struct MainTabView: View {
         (.settings, "gearshape", "Settings"),
     ]
 
-    private let slotWidth: CGFloat = 87
+    private let slotWidth: CGFloat = 90
     private let slotHeight: CGFloat = 60
-    private let slotSpacing: CGFloat = 12
+    private let slotSpacing: CGFloat = 10
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -55,11 +56,11 @@ struct MainTabView: View {
                     }
                 })
                 .environmentObject(store)
-                .transition(.opacity)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(10)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: store.selectedDetailItem?.id)
+        .animation(.easeInOut(duration: 0.22), value: store.selectedDetailItem?.id)
         .fullScreenCover(item: $store.activePlaybackItem) { item in
             PlayerView(
                 item: item,
@@ -70,108 +71,128 @@ struct MainTabView: View {
         }
     }
 
+    @ViewBuilder
     private var floatingTabBar: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: slotSpacing) {
+                tabBarCore
+            }
+        } else {
+            tabBarCore
+        }
+    }
+
+    private var tabBarCore: some View {
         let totalTrackWidth = CGFloat(tabs.count) * slotWidth + CGFloat(tabs.count - 1) * slotSpacing
         let activeIdx = tabs.firstIndex(where: { $0.tab == store.activeTab }) ?? 0
         let step = slotWidth + slotSpacing
         let defaultX = CGFloat(activeIdx) * step + slotWidth / 2
-        let clampedDragX = dragX.map { min(max(slotWidth / 2, $0), totalTrackWidth - slotWidth / 2) }
-        let pillX = clampedDragX ?? defaultX
+        let pillX = rubberBandX(dragX, trackWidth: totalTrackWidth) ?? defaultX
         let activeHighlightTab = hoveredTab ?? store.activeTab
         let isDragging = dragX != nil
 
-        return InfuseGlassContainer(spacing: slotSpacing) {
-            ZStack {
-                // Sliding interactive Liquid Glass lens behind icons
-                Capsule()
-                    .fill(isDragging ? Color.white.opacity(0.24) : Color.white.opacity(0.16))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                Color.white.opacity(isDragging ? 0.45 : 0.0),
-                                lineWidth: 1.0
-                            )
-                    )
-                    .frame(
-                        width: isDragging ? slotWidth + 10 : slotWidth,
-                        height: isDragging ? slotHeight + 6 : slotHeight
-                    )
-                    .shadow(color: Color.white.opacity(isDragging ? 0.16 : 0.0), radius: 10)
-                    .offset(x: pillX - totalTrackWidth / 2)
-                    .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.78), value: pillX)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
+        return ZStack {
+            // Native-style Liquid Glass selection lens that tracks finger smoothly and snaps with spring physics
+            slidingLens(isDragging: isDragging)
+                .frame(
+                    width: isDragging ? slotWidth + 14 : slotWidth,
+                    height: isDragging ? slotHeight + 6 : slotHeight
+                )
+                .offset(x: pillX - totalTrackWidth / 2)
+                .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.78), value: pillX)
+                .animation(.spring(response: 0.26, dampingFraction: 0.74), value: isDragging)
 
-                HStack(spacing: slotSpacing) {
-                    ForEach(tabs, id: \.tab) { entry in
-                        let highlighted = (activeHighlightTab == entry.tab)
-                        let scaled = isDragging && hoveredTab == entry.tab
+            HStack(spacing: slotSpacing) {
+                ForEach(tabs, id: \.tab) { entry in
+                    let highlighted = (activeHighlightTab == entry.tab)
+                    let magnified = isDragging && hoveredTab == entry.tab
+                    VStack(spacing: 3) {
                         Image(systemName: entry.icon)
-                            .font(.system(size: 27, weight: highlighted ? .semibold : .regular))
-                            .foregroundStyle(highlighted ? InfuseTheme.orange : Color.white.opacity(0.88))
-                            .scaleEffect(scaled ? 1.18 : 1.0)
-                            .frame(width: slotWidth, height: slotHeight)
-                            .contentShape(Rectangle())
-                            .animation(.spring(response: 0.22, dampingFraction: 0.75), value: scaled)
+                            .font(.system(size: 22, weight: highlighted ? .semibold : .regular))
+                        Text(entry.label)
+                            .font(.system(size: 10.5, weight: highlighted ? .semibold : .medium))
                     }
+                    .foregroundStyle(highlighted ? InfuseTheme.orange : Color.white.opacity(0.86))
+                    .scaleEffect(magnified ? 1.12 : 1.0)
+                    .frame(width: slotWidth, height: slotHeight)
+                    .contentShape(Rectangle())
+                    .animation(.spring(response: 0.22, dampingFraction: 0.75), value: magnified)
                 }
             }
-            .frame(width: totalTrackWidth, height: slotHeight)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let x = value.location.x
-                        dragX = x
-                        if abs(value.translation.width) > 4 || abs(value.translation.height) > 4 {
-                            showDragTooltip = true
-                        }
-                        let clamped = min(max(slotWidth / 2, x), totalTrackWidth - slotWidth / 2)
-                        let idx = min(tabs.count - 1, max(0, Int(floor((clamped + slotSpacing / 2) / step))))
-                        let newHovered = tabs[idx].tab
-                        if hoveredTab != newHovered {
-                            if hoveredTab != nil {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            }
-                            hoveredTab = newHovered
-                        }
-                    }
-                    .onEnded { value in
-                        let clamped = min(max(slotWidth / 2, value.location.x), totalTrackWidth - slotWidth / 2)
-                        let idx = min(tabs.count - 1, max(0, Int(floor((clamped + slotSpacing / 2) / step))))
-                        let target = tabs[idx].tab
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                            store.activeTab = target
-                            dragX = nil
-                            hoveredTab = nil
-                            showDragTooltip = false
-                        }
-                    }
-            )
-            .padding(.horizontal, 15)
-            .padding(.vertical, 12)
-            .infuseGlass(in: Capsule(), interactive: true)
-            .overlay(alignment: .top) {
-                // Floating Liquid Glass tab indicator while dragging across icons
-                if showDragTooltip, let hovered = hoveredTab,
-                   let info = tabs.first(where: { $0.tab == hovered }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: info.icon)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(InfuseTheme.orange)
-                        Text(info.label)
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .infuseGlass(in: Capsule(), interactive: true)
-                    .fixedSize()
-                    .offset(x: pillX - totalTrackWidth / 2, y: -48)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    .allowsHitTesting(false)
-                }
-            }
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: showDragTooltip)
         }
+        .frame(width: totalTrackWidth, height: slotHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if dragX == nil {
+                        selectionFeedback.prepare()
+                    }
+                    dragX = value.location.x
+                    let clamped = min(max(slotWidth / 2, value.location.x), totalTrackWidth - slotWidth / 2)
+                    let idx = min(tabs.count - 1, max(0, Int(floor((clamped + slotSpacing / 2) / step))))
+                    let newHovered = tabs[idx].tab
+                    if hoveredTab != newHovered {
+                        if hoveredTab != nil {
+                            selectionFeedback.selectionChanged()
+                            selectionFeedback.prepare()
+                        }
+                        hoveredTab = newHovered
+                    }
+                }
+                .onEnded { value in
+                    let clamped = min(max(slotWidth / 2, value.location.x), totalTrackWidth - slotWidth / 2)
+                    let idx = min(tabs.count - 1, max(0, Int(floor((clamped + slotSpacing / 2) / step))))
+                    let target = tabs[idx].tab
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                        store.activeTab = target
+                        dragX = nil
+                        hoveredTab = nil
+                    }
+                }
+        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .infuseGlass(in: Capsule(), interactive: true)
+        .scaleEffect(isDragging ? 1.025 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.75), value: isDragging)
+    }
+
+    @ViewBuilder
+    private func slidingLens(isDragging: Bool) -> some View {
+        if #available(iOS 26.0, *) {
+            Capsule()
+                .fill(Color.white.opacity(isDragging ? 0.14 : 0.12))
+                .glassEffect(
+                    isDragging ? .clear.tint(Color.white.opacity(0.18)).interactive() : .regular.tint(Color.white.opacity(0.08)),
+                    in: Capsule()
+                )
+                .glassEffectID("ActiveTabLens", in: glassNamespace)
+                .shadow(color: Color.white.opacity(isDragging ? 0.18 : 0.0), radius: 10)
+        } else {
+            Capsule()
+                .fill(Color.white.opacity(isDragging ? 0.24 : 0.16))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            Color.white.opacity(isDragging ? 0.45 : 0.12),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: Color.white.opacity(isDragging ? 0.16 : 0.0), radius: 10)
+        }
+    }
+
+    private func rubberBandX(_ rawX: CGFloat?, trackWidth: CGFloat) -> CGFloat? {
+        guard let rawX else { return nil }
+        let minCenter = slotWidth / 2
+        let maxCenter = trackWidth - slotWidth / 2
+        if rawX < minCenter {
+            return minCenter - (minCenter - rawX) * 0.22
+        }
+        if rawX > maxCenter {
+            return maxCenter + (rawX - maxCenter) * 0.22
+        }
+        return rawX
     }
 }

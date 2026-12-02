@@ -124,6 +124,14 @@ struct MediaItem: Identifiable, Codable, Equatable {
     }
 }
 
+struct TrashedMediaItem: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var item: MediaItem
+    var trashedFileURLString: String?
+    var movedToSystemTrash: Bool = false
+    var deletedAt: Date = Date()
+}
+
 struct SeriesGroup: Identifiable, Equatable {
     let id: String
     let title: String

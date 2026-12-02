@@ -10,6 +10,27 @@ private struct HomeScrollOffsetKey: PreferenceKey {
     }
 }
 
+private struct HomeScrollTracker: ViewModifier {
+    @Binding var scrollDownOffset: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    max(0, geo.contentOffset.y + geo.contentInsets.top)
+                } action: { _, newOffset in
+                    scrollDownOffset = newOffset
+                }
+        } else {
+            content
+                .coordinateSpace(name: "homeScroll")
+                .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
+                    scrollDownOffset = max(0, 16 - minY)
+                }
+        }
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject var store: LibraryStore
     @Environment(\.infuseGlossiness) private var glossiness
@@ -52,16 +73,18 @@ struct HomeView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
-                    GeometryReader { proxy in
-                        Color.clear
-                            .preference(
-                                key: HomeScrollOffsetKey.self,
-                                value: proxy.frame(in: .named("homeScroll")).minY
-                            )
-                    }
-                    .frame(height: 0)
-
                     headerRow
+                        .background {
+                            if #unavailable(iOS 18.0) {
+                                GeometryReader { proxy in
+                                    Color.clear
+                                        .preference(
+                                            key: HomeScrollOffsetKey.self,
+                                            value: proxy.frame(in: .named("homeScroll")).minY
+                                        )
+                                }
+                            }
+                        }
 
                     if store.unifiedEntries.isEmpty {
                         emptyWelcomeView
@@ -91,10 +114,7 @@ struct HomeView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 130)
             }
-            .coordinateSpace(name: "homeScroll")
-            .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
-                scrollDownOffset = max(0, -minY)
-            }
+            .modifier(HomeScrollTracker(scrollDownOffset: $scrollDownOffset))
             .background {
                 GeometryReader { fullGeo in
                     dynamicHeroBackground(screenSize: fullGeo.size, darknessOpacity: darknessOpacity)
@@ -274,18 +294,19 @@ struct HomeView: View {
             )
             .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 14) {
+            let buttonW = min(320, max(210, width * 0.36))
+            VStack(alignment: .center, spacing: 14) {
                 TitleLogoView(
                     item: primaryItem,
-                    maxWidth: min(340, max(200, width * 0.44)),
-                    maxHeight: 84
+                    maxWidth: buttonW,
+                    maxHeight: 104
                 )
                 .allowsHitTesting(false)
 
                 InfusePlayCapsuleButton(item: primaryItem) {
                     store.playItem(primaryItem)
                 }
-                .frame(width: min(320, max(200, width * 0.36)))
+                .frame(width: buttonW)
             }
             .padding(.leading, 26)
             .padding(.bottom, 24)
@@ -345,7 +366,7 @@ struct HomeView: View {
               store.activePlaybackItem == nil else {
             return
         }
-        if Date().timeIntervalSince(lastSlideInteraction) >= 2.0 {
+        if Date().timeIntervalSince(lastSlideInteraction) >= 4.0 {
             lastSlideInteraction = Date()
             withAnimation(.easeInOut(duration: 0.45)) {
                 currentSlideIndex = (currentSlideIndex + 1) % count
