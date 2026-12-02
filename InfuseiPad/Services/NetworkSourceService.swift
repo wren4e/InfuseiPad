@@ -72,7 +72,7 @@ enum NetworkSourceService {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(#"MediaBrowser Client="InfuseiPad", Device="iPad", DeviceId="infuseipad-client", Version="0.2.0""#, forHTTPHeaderField: "X-Emby-Authorization")
+        req.setValue(#"MediaBrowser Client="Dim", Device="iPad", DeviceId="infuseipad-client", Version="0.6.0""#, forHTTPHeaderField: "X-Emby-Authorization")
         let payload = ["Username": username, "Pw": password]
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 

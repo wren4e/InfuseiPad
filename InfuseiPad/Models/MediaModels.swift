@@ -73,6 +73,7 @@ struct MediaItem: Identifiable, Codable, Equatable {
     var posterURLString: String?
     var backdropURLString: String?
     var episodeStillURLString: String?
+    var logoURLString: String?
     var localFileURLString: String?
     var streamURLString: String?
     var streamHeaders: [String: String]?

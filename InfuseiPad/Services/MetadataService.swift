@@ -13,6 +13,7 @@ struct EnrichedMetadata {
     var posterURLString: String?
     var backdropURLString: String?
     var episodeStillURLString: String?
+    var logoURLString: String?
     var posterPath: String?
     var backdropPath: String?
     var duration: Double = 0
@@ -22,9 +23,11 @@ actor MetadataService {
     static let shared = MetadataService()
 
     private var showCache: [String: TVMazeShowResult] = [:]
+    private var logoCache: [String: String] = [:]
 
     func clearCache() async {
         showCache.removeAll()
+        logoCache.removeAll()
         await ArtworkCache.shared.clearCache()
     }
 
@@ -70,6 +73,10 @@ actor MetadataService {
                 if let r = tmdb.ratingText { meta.ratingText = r }
                 if let p = tmdb.posterURLString { meta.posterURLString = p }
                 if let b = tmdb.backdropURLString { meta.backdropURLString = b }
+                meta.logoURLString = tmdb.logoURLString
+                if meta.logoURLString == nil {
+                    meta.logoURLString = await resolveLogoURL(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, tmdbApiKey: "")
+                }
                 return meta
             }
         }
@@ -86,7 +93,11 @@ actor MetadataService {
                 meta.posterURLString = tv.posterURL
                 meta.backdropURLString = tv.backdropURL
                 meta.episodeStillURLString = tv.episodeStillURL
+                meta.logoURLString = tv.logoURL
                 if meta.posterURLString != nil && meta.backdropURLString != nil {
+                    if meta.logoURLString == nil {
+                        meta.logoURLString = await resolveLogoURL(title: tv.showName, year: tv.year, isTV: true, tmdbApiKey: trimmedKey)
+                    }
                     return meta
                 }
             }
@@ -102,16 +113,20 @@ actor MetadataService {
             if meta.posterURLString == nil { meta.posterURLString = jw.posterURLString }
             if meta.backdropURLString == nil { meta.backdropURLString = jw.backdropURLString }
             if meta.posterURLString != nil && meta.backdropURLString != nil {
+                if meta.logoURLString == nil {
+                    meta.logoURLString = await resolveLogoURL(title: meta.title ?? lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode, tmdbApiKey: trimmedKey)
+                }
                 return meta
             }
         }
 
-        // 5. IMDb Public Suggestion API (Poster fallback — never overwrite widescreen backdrop with portrait poster)
-        if meta.posterURLString == nil {
+        // 5. IMDb Public Suggestion API (Poster + IMDb ID for transparent ClearLogo)
+        if meta.posterURLString == nil || meta.logoURLString == nil {
             if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: item.mediaType == .episode) {
                 meta.title = meta.title ?? imdb.title
                 meta.year = meta.year ?? imdb.year
-                meta.posterURLString = imdb.posterURLString
+                if meta.posterURLString == nil { meta.posterURLString = imdb.posterURLString }
+                if meta.logoURLString == nil { meta.logoURLString = imdb.logoURLString }
             }
         }
 
@@ -124,6 +139,28 @@ actor MetadataService {
         }
 
         return meta
+    }
+
+    func resolveLogoURL(title: String, year: Int?, isTV: Bool, tmdbApiKey: String) async -> String? {
+        let key = "\(title.lowercased())_\(year ?? 0)_\(isTV)"
+        if let cached = logoCache[key] {
+            return cached.isEmpty ? nil : cached
+        }
+        let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty, let tmdb = await fetchTMDB(title: title, year: year, isTV: isTV, apiKey: trimmedKey), let logo = tmdb.logoURLString {
+            logoCache[key] = logo
+            return logo
+        }
+        if isTV, let tv = await fetchTVMaze(showTitle: title, season: nil, episode: nil), let logo = tv.logoURL {
+            logoCache[key] = logo
+            return logo
+        }
+        if let imdb = await fetchIMDbSuggestion(title: title, year: year, preferTV: isTV), let logo = imdb.logoURLString {
+            logoCache[key] = logo
+            return logo
+        }
+        logoCache[key] = ""
+        return nil
     }
 
     private func fetchTMDB(title: String, year: Int?, isTV: Bool, apiKey: String) async -> EnrichedMetadata? {
@@ -149,6 +186,16 @@ actor MetadataService {
             if let backdrop = first["backdrop_path"] as? String {
                 res.backdropURLString = "https://image.tmdb.org/t/p/w1280\(backdrop)"
             }
+            if let tmdbId = first["id"] as? Int,
+               let imgURL = URL(string: "https://api.themoviedb.org/3/\(kind)/\(tmdbId)/images?api_key=\(apiKey)&include_image_language=en,null"),
+               let (imgData, _) = try? await URLSession.shared.data(from: imgURL),
+               let imgJson = try? JSONSerialization.jsonObject(with: imgData) as? [String: Any],
+               let logos = imgJson["logos"] as? [[String: Any]] {
+                let pngLogo = logos.first(where: { (($0["file_path"] as? String) ?? "").lowercased().hasSuffix(".png") }) ?? logos.first
+                if let filePath = pngLogo?["file_path"] as? String {
+                    res.logoURLString = "https://image.tmdb.org/t/p/w500\(filePath)"
+                }
+            }
             return res
         } catch {
             return nil
@@ -172,6 +219,7 @@ actor MetadataService {
         let summary: String?
         let posterURL: String?
         let backdropURL: String?
+        let logoURL: String?
         let episodes: [TVMazeEpisodeInfo]
     }
 
@@ -183,6 +231,7 @@ actor MetadataService {
         let showSummary: String?
         let posterURL: String?
         let backdropURL: String?
+        let logoURL: String?
         let episodeTitle: String?
         let episodeSummary: String?
         let episodeStillURL: String?
@@ -208,6 +257,7 @@ actor MetadataService {
             showSummary: show.summary,
             posterURL: show.posterURL,
             backdropURL: show.backdropURL,
+            logoURL: show.logoURL,
             episodeTitle: matchedEp?.name,
             episodeSummary: matchedEp?.summary,
             episodeStillURL: matchedEp?.stillURL
@@ -219,7 +269,7 @@ actor MetadataService {
               let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(encoded)&embed[]=episodes&embed[]=images") else { return nil }
         do {
             var req = URLRequest(url: url)
-            req.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            req.setValue("Dim/0.6", forHTTPHeaderField: "User-Agent")
             let (data, _) = try await URLSession.shared.data(for: req)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let name = json["name"] as? String else { return nil }
@@ -230,6 +280,8 @@ actor MetadataService {
             let ratingVal = (json["rating"] as? [String: Any])?["average"] as? Double
             let rating = ratingVal.map { String(format: "%.1f", $0) }
             let summary = stripHTML(json["summary"] as? String)
+            let imdbId = (json["externals"] as? [String: Any])?["imdb"] as? String
+            let logoURL = imdbId.flatMap { $0.hasPrefix("tt") ? "https://images.metahub.space/logo/medium/\($0)/img" : nil }
 
             let imageObj = json["image"] as? [String: Any]
             var posterURL = (imageObj?["original"] as? String) ?? (imageObj?["medium"] as? String)
@@ -272,6 +324,7 @@ actor MetadataService {
                 summary: summary,
                 posterURL: posterURL,
                 backdropURL: backdropURL,
+                logoURL: logoURL,
                 episodes: eps
             )
         } catch {
@@ -397,6 +450,9 @@ actor MetadataService {
             var res = EnrichedMetadata()
             res.title = match["l"] as? String
             res.year = match["y"] as? Int
+            if let imdbId = match["id"] as? String, imdbId.hasPrefix("tt") {
+                res.logoURLString = "https://images.metahub.space/logo/medium/\(imdbId)/img"
+            }
             if let rawImg = (match["i"] as? [String: Any])?["imageUrl"] as? String {
                 res.posterURLString = rawImg.replacingOccurrences(of: "._V1_.jpg", with: "._V1_UX800_.jpg")
             }
@@ -414,7 +470,7 @@ actor MetadataService {
 
         do {
             var req = URLRequest(url: searchURL)
-            req.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            req.setValue("Dim/0.6", forHTTPHeaderField: "User-Agent")
             let (data, _) = try await URLSession.shared.data(for: req)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let queryObj = json["query"] as? [String: Any],
@@ -424,7 +480,7 @@ actor MetadataService {
                   let sumURL = URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(encodedTitle)") else { return nil }
 
             var req2 = URLRequest(url: sumURL)
-            req2.setValue("InfuseiPad/0.2", forHTTPHeaderField: "User-Agent")
+            req2.setValue("Dim/0.6", forHTTPHeaderField: "User-Agent")
             let (sData, _) = try await URLSession.shared.data(for: req2)
             guard let sJson = try JSONSerialization.jsonObject(with: sData) as? [String: Any] else { return nil }
 

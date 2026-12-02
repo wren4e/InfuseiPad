@@ -48,62 +48,59 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { screenGeo in
             let screenH = max(screenGeo.size.height, 400)
-            let fadeStart = screenH * 0.12
-            let fadeEnd = screenH * 0.34
-            let oledProgress = min(1.0, max(0.0, (scrollDownOffset - fadeStart) / max(1, fadeEnd - fadeStart)))
+            let darknessOpacity = scrollDarknessOpacity(scrollDown: scrollDownOffset, screenHeight: screenH)
 
-            ZStack {
-                InfuseTheme.oledBlack.ignoresSafeArea()
-
-                dynamicHeroBackground(screenSize: screenGeo.size, oledProgress: oledProgress)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        GeometryReader { proxy in
-                            Color.clear
-                                .preference(
-                                    key: HomeScrollOffsetKey.self,
-                                    value: proxy.frame(in: .named("homeScroll")).minY
-                                )
-                        }
-                        .frame(height: 0)
-
-                        headerRow
-
-                        if store.unifiedEntries.isEmpty {
-                            emptyWelcomeView
-                        } else {
-                            if !sliderEntries.isEmpty {
-                                heroSliderSection(screenSize: screenGeo.size)
-                            }
-
-                            let cols = Array(repeating: GridItem(.flexible(), spacing: 16), count: gridColumnsCount)
-                            LazyVGrid(columns: cols, spacing: 22) {
-                                ForEach(store.unifiedEntries) { entry in
-                                    Button {
-                                        store.selectedDetailItem = entry.primaryItem
-                                    } label: {
-                                        PosterCardView(
-                                            entry: entry,
-                                            showUnwatchedBadge: store.settings.showWatchedIndicators,
-                                            showFilename: store.settings.showFilenames
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal, 28)
-                        }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .preference(
+                                key: HomeScrollOffsetKey.self,
+                                value: proxy.frame(in: .named("homeScroll")).minY
+                            )
                     }
-                    .padding(.top, 16)
-                    .padding(.bottom, 130)
+                    .frame(height: 0)
+
+                    headerRow
+
+                    if store.unifiedEntries.isEmpty {
+                        emptyWelcomeView
+                    } else {
+                        if !sliderEntries.isEmpty {
+                            heroSliderSection(screenSize: screenGeo.size)
+                        }
+
+                        let cols = Array(repeating: GridItem(.flexible(), spacing: 16), count: gridColumnsCount)
+                        LazyVGrid(columns: cols, spacing: 22) {
+                            ForEach(store.unifiedEntries) { entry in
+                                Button {
+                                    store.selectedDetailItem = entry.primaryItem
+                                } label: {
+                                    PosterCardView(
+                                        entry: entry,
+                                        showUnwatchedBadge: store.settings.showWatchedIndicators,
+                                        showFilename: store.settings.showFilenames
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 28)
+                    }
                 }
-                .coordinateSpace(name: "homeScroll")
-                .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
-                    scrollDownOffset = max(0, -minY)
+                .padding(.top, 16)
+                .padding(.bottom, 130)
+            }
+            .coordinateSpace(name: "homeScroll")
+            .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
+                scrollDownOffset = max(0, -minY)
+            }
+            .background {
+                GeometryReader { fullGeo in
+                    dynamicHeroBackground(screenSize: fullGeo.size, darknessOpacity: darknessOpacity)
                 }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             }
         }
         .onAppear {
@@ -149,25 +146,36 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Dynamic Blurred Background + 50% Dark + Bottom 1/3 Black Gradient
+    // MARK: - Dynamic Blurred Background + 50% Scroll Darkening + 1/3 Bottom Black Gradient -> OLED Black
+
+    /// 0.0 at rest (vibrant blur + bottom 1/3 black gradient) -> 0.50 as user scrolls down -> 1.0 pure OLED black past 1/3 threshold
+    private func scrollDarknessOpacity(scrollDown: CGFloat, screenHeight: CGFloat) -> Double {
+        let midScroll = screenHeight * 0.18
+        let fullOLEDScroll = screenHeight * 0.42
+        if scrollDown <= 0 { return 0.0 }
+        if scrollDown < midScroll {
+            return 0.50 * Double(scrollDown / max(1, midScroll))
+        }
+        let tailProgress = min(1.0, max(0.0, Double((scrollDown - midScroll) / max(1, fullOLEDScroll - midScroll))))
+        return 0.50 + 0.50 * tailProgress
+    }
 
     @ViewBuilder
-    private func dynamicHeroBackground(screenSize: CGSize, oledProgress: Double) -> some View {
+    private func dynamicHeroBackground(screenSize: CGSize, darknessOpacity: Double) -> some View {
         if let active = activeSliderEntry {
             let bgItem = backdropSourceItem(for: active)
             ZStack {
+                InfuseTheme.oledBlack
+
                 ArtworkImageView(item: bgItem, isBackdrop: true)
-                    .frame(width: screenSize.width * 1.18, height: screenSize.height * 1.18)
+                    .frame(width: screenSize.width * 1.20, height: screenSize.height * 1.20)
                     .blur(radius: 44)
                     .frame(width: screenSize.width, height: screenSize.height)
                     .clipped()
                     .id(bgItem.id)
                     .transition(.opacity)
 
-                // 50% darkening layer
-                Color.black.opacity(0.50)
-
-                // Black gradient from bottom covering bottom 1/3 of screen
+                // Black gradient starting from bottom covering bottom 1/3 of screen
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
@@ -179,75 +187,77 @@ struct HomeView: View {
                     endPoint: .bottom
                 )
 
-                // Transitions completely to pure OLED black once scrolled past gradient start
-                InfuseTheme.oledBlack.opacity(oledProgress)
+                // 0.0 at top -> 0.50 (50% dark) while scrolling -> 1.0 pure OLED black past gradient threshold
+                InfuseTheme.oledBlack.opacity(darknessOpacity)
             }
+            .frame(width: screenSize.width, height: screenSize.height)
+            .clipped()
             .animation(.easeInOut(duration: 0.45), value: bgItem.id)
         } else {
             InfuseTheme.oledBlack
+                .frame(width: screenSize.width, height: screenSize.height)
         }
     }
 
-    // MARK: - Top 16:9 Random Hero Slider
+    // MARK: - Full-Grid-Width Top Hero Slider
 
     private func heroSliderSection(screenSize: CGSize) -> some View {
         let entries = sliderEntries
         let horizontalPad: CGFloat = 28
-        let maxByHeight = screenSize.height * 0.54 * (16.0 / 9.0)
-        let sliderWidth = max(300, min(screenSize.width - horizontalPad * 2, maxByHeight))
-        let sliderHeight = sliderWidth * 9.0 / 16.0
+        let sliderWidth = max(300, screenSize.width - horizontalPad * 2)
+        let sliderHeight = min(460, max(320, screenSize.height * 0.52))
 
-        return VStack(spacing: 10) {
-            TabView(selection: $currentSlideIndex) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    heroSlideCard(entry: entry, width: sliderWidth)
-                        .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(width: sliderWidth, height: sliderHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.08 + 0.30 * glossiness),
-                                Color.white.opacity(0.04 + 0.08 * glossiness)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.85
-                    )
-            )
-            .shadow(color: .black.opacity(0.55), radius: 22, y: 10)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 18)
-                    .onChanged { value in
-                        if abs(value.translation.width) > abs(value.translation.height) {
-                            lastSlideInteraction = Date()
-                        }
-                    }
-                    .onEnded { _ in
-                        lastSlideInteraction = Date()
-                    }
-            )
-            .onChange(of: currentSlideIndex) { _, _ in
-                lastSlideInteraction = Date()
+        return TabView(selection: $currentSlideIndex) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                heroSlideCard(entry: entry, width: sliderWidth, height: sliderHeight)
+                    .tag(index)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .frame(width: sliderWidth, height: sliderHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.08 + 0.30 * glossiness),
+                            Color.white.opacity(0.04 + 0.08 * glossiness)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.85
+                )
+        )
+        .shadow(color: .black.opacity(0.55), radius: 22, y: 10)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) {
+                        lastSlideInteraction = Date()
+                    }
+                }
+                .onEnded { _ in
+                    lastSlideInteraction = Date()
+                }
+        )
+        .onChange(of: currentSlideIndex) { _, _ in
+            lastSlideInteraction = Date()
+        }
         .padding(.horizontal, horizontalPad)
     }
 
-    private func heroSlideCard(entry: LibraryEntry, width: CGFloat) -> some View {
+    private func heroSlideCard(entry: LibraryEntry, width: CGFloat, height: CGFloat) -> some View {
         let artworkItem = backdropSourceItem(for: entry)
         let primaryItem = entry.primaryItem
 
         return ZStack(alignment: .bottomLeading) {
-            ArtworkImageView(item: artworkItem, isBackdrop: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color.clear
+                .frame(width: width, height: height)
+                .overlay {
+                    ArtworkImageView(item: artworkItem, isBackdrop: true)
+                }
                 .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -256,39 +266,32 @@ struct HomeView: View {
 
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.45),
-                    .init(color: .black.opacity(0.55), location: 1.0)
+                    .init(color: .clear, location: 0.35),
+                    .init(color: .black.opacity(0.72), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .allowsHitTesting(false)
 
-            HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                TitleLogoView(
+                    item: primaryItem,
+                    maxWidth: min(340, max(200, width * 0.44)),
+                    maxHeight: 84
+                )
+                .allowsHitTesting(false)
+
                 InfusePlayCapsuleButton(item: primaryItem) {
                     store.playItem(primaryItem)
                 }
-                .frame(width: min(320, max(190, width * 0.38)))
-
-                Spacer(minLength: 16)
-
-                if sliderEntries.count > 1 {
-                    HStack(spacing: 6) {
-                        ForEach(0..<sliderEntries.count, id: \.self) { idx in
-                            Capsule()
-                                .fill(idx == currentSlideIndex ? InfuseTheme.orange : Color.white.opacity(0.38))
-                                .frame(width: idx == currentSlideIndex ? 18 : 6, height: 6)
-                                .animation(.easeInOut(duration: 0.25), value: currentSlideIndex)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .infuseGlass(in: Capsule())
-                }
+                .frame(width: min(320, max(200, width * 0.36)))
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 22)
+            .padding(.leading, 26)
+            .padding(.bottom, 24)
         }
+        .frame(width: width, height: height)
+        .clipped()
         .task(id: artworkItem.id) {
             if artworkItem.backdropURLString == nil && artworkItem.backdropPath == nil {
                 await store.ensureFallbackBackdropFrame(itemId: artworkItem.id)

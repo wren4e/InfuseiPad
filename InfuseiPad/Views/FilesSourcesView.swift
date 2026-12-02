@@ -298,7 +298,7 @@ struct FilesSourcesView: View {
                     .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
-                Text("Tip: You can also drop movies directly into the \"InfuseiPad\" folder inside the iPadOS Files app.")
+                Text("Tip: You can also drop movies directly into the \"Dim\" folder inside the iPadOS Files app.")
                     .font(.system(size: 13))
                     .foregroundStyle(InfuseTheme.textSecondary)
                     .padding(.horizontal, 12)
@@ -341,7 +341,7 @@ struct FilesSourcesView: View {
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(InfuseTheme.textSecondary)
                     if source.type == .appDocuments {
-                        Text("Copy MKV/MP4 files into On My iPad → InfuseiPad in the Files app, then tap Rescan.")
+                        Text("Copy MKV/MP4 files into On My iPad → Dim in the Files app, then tap Rescan.")
                             .font(.system(size: 13))
                             .foregroundStyle(InfuseTheme.textMuted)
                             .multilineTextAlignment(.center)

@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "6"
 
 targets:
   InfuseiPad:
@@ -34,7 +34,7 @@ targets:
     info:
       path: InfuseiPad/Info.plist
       properties:
-        CFBundleDisplayName: "InfuseiPad"
+        CFBundleDisplayName: "Dim"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}

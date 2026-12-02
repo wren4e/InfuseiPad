@@ -113,6 +113,60 @@ private struct CachedRemoteImage<Placeholder: View>: View {
     }
 }
 
+/// Renders a movie/series official transparent ClearLogo PNG if available (no opaque background),
+/// falling back cleanly to the bold uppercase title typography.
+struct TitleLogoView: View {
+    let item: MediaItem
+    var maxWidth: CGFloat = 320
+    var maxHeight: CGFloat = 86
+
+    @State private var logoImage: UIImage?
+    @State private var checkedURLString: String?
+
+    var body: some View {
+        let syncCandidate: UIImage? = {
+            if let urlStr = item.logoURLString, let url = URL(string: urlStr),
+               let mem = ArtworkCache.shared.memoryImage(for: url),
+               ArtworkCache.shared.isTransparentLogo(mem) {
+                return mem
+            }
+            return nil
+        }()
+
+        let activeLogo = logoImage ?? syncCandidate
+
+        Group {
+            if let activeLogo {
+                Image(uiImage: activeLogo)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .leading)
+                    .shadow(color: .black.opacity(0.65), radius: 10, y: 3)
+            } else {
+                Text((item.seriesTitle ?? item.title).uppercased())
+                    .font(.system(size: 28, weight: .black, design: .default))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
+            }
+        }
+        .task(id: item.logoURLString ?? item.id) {
+            guard let urlStr = item.logoURLString, let url = URL(string: urlStr) else {
+                logoImage = nil
+                return
+            }
+            if checkedURLString == urlStr, logoImage != nil { return }
+            checkedURLString = urlStr
+            if let img = await ArtworkCache.shared.image(for: url),
+               ArtworkCache.shared.isTransparentLogo(img) {
+                logoImage = img
+            } else {
+                logoImage = nil
+            }
+        }
+    }
+}
+
 /// Portrait 2:3 movie or unified TV series poster card
 struct PosterCardView: View {
     @Environment(\.infuseGlossiness) private var glossiness

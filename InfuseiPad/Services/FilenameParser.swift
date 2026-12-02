@@ -168,7 +168,7 @@ enum FilenameParser {
     }
 
     private static func resolveSeriesTitleFromFolders(_ folders: [String]) -> String? {
-        let generic = Set(["movies", "series", "tv", "tv shows", "shows", "films", "downloads", "documents", "infuseipad", "video", "videos"])
+        let generic = Set(["movies", "series", "tv", "tv shows", "shows", "films", "downloads", "documents", "infuseipad", "dim", "video", "videos"])
         for folder in folders.reversed() {
             let norm = normalizeString(folder)
             if let regex = try? NSRegularExpression(pattern: #"(?i)^(?:season|series|s)\s*0?\d{1,2}$"#),

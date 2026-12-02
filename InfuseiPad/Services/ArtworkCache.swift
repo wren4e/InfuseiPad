@@ -115,6 +115,41 @@ final class ArtworkCache {
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// Ensures a fetched title logo actually has a transparent background (no opaque box).
+    func isTransparentLogo(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return false }
+        let alpha = cg.alphaInfo
+        if alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast {
+            return false
+        }
+        let size = 16
+        var pixels = [UInt8](repeating: 255, count: size * size * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return false
+        }
+        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        let corners = [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)]
+        var transparentCorners = 0
+        for (x, y) in corners {
+            let idx = (y * size + x) * 4 + 3
+            if pixels[idx] < 24 {
+                transparentCorners += 1
+            }
+        }
+        return transparentCorners >= 3
+    }
+
     private func fileURL(for url: URL) -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()

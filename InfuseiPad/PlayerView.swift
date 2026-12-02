@@ -61,6 +61,7 @@ struct PlayerView: View {
 
                 // Gesture capture layer
                 Color.clear
+                    .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { location in
                         let step = Double(store.settings.seekIntervalSeconds)
@@ -243,14 +244,8 @@ struct PlayerView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 14) {
-            Button(action: exitPlayer) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .infuseGlass(in: Circle(), interactive: true)
-            }
+        HStack(alignment: .center, spacing: 14) {
+            InfuseBackButton(action: exitPlayer)
 
             Spacer()
 

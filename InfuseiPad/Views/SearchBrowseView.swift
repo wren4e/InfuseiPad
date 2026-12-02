@@ -62,20 +62,30 @@ struct SearchBrowseView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            leftSidebar
-                .frame(width: 270)
-                .background(InfuseTheme.oledBlack)
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                leftSidebar
+                    .frame(width: 270)
+                    .background(InfuseTheme.oledBlack)
 
-            Rectangle()
-                .fill(InfuseTheme.hairline)
-                .frame(width: 1)
+                Rectangle()
+                    .fill(InfuseTheme.hairline)
+                    .frame(width: 1)
 
-            rightMainPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(InfuseTheme.oledBlack)
+                rightMainPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(InfuseTheme.oledBlack)
+            }
+            .background(InfuseTheme.oledBlack.ignoresSafeArea())
+
+            if selectedFilter == .byGenre && selectedGenre != nil {
+                InfuseBackButton {
+                    selectedGenre = nil
+                }
+                .padding(.leading, 28)
+                .padding(.top, 20)
+            }
         }
-        .background(InfuseTheme.oledBlack.ignoresSafeArea())
     }
 
     private var leftSidebar: some View {
@@ -84,7 +94,7 @@ struct SearchBrowseView: View {
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 16)
+                .padding(.top, 24)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -135,19 +145,7 @@ struct SearchBrowseView: View {
     private var rightMainPane: some View {
         VStack(spacing: 14) {
             HStack {
-                if selectedFilter == .byGenre && selectedGenre != nil {
-                    Button {
-                        selectedGenre = nil
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .infuseGlass(in: Circle(), interactive: true)
-                    }
-                } else {
-                    Spacer().frame(width: 38)
-                }
+                Spacer().frame(width: 38)
 
                 Spacer()
 

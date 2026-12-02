@@ -44,17 +44,10 @@ struct MediaDetailView: View {
             .ignoresSafeArea(edges: .top)
 
             // Floating top glass circles
-            HStack {
-                Button {
+            HStack(alignment: .center) {
+                InfuseBackButton {
                     onBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .infuseGlass(in: Circle())
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
@@ -69,7 +62,7 @@ struct MediaDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 28)
             .padding(.top, 20)
             .confirmationDialog("Options", isPresented: $showMoreMenu, titleVisibility: .visible) {
                 Button(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
@@ -122,11 +115,7 @@ struct MediaDetailView: View {
 
     private var leftActionColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text((currentItem.seriesTitle ?? currentItem.title).uppercased())
-                .font(.system(size: 28, weight: .black, design: .default))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
+            TitleLogoView(item: currentItem, maxWidth: 320, maxHeight: 84)
 
             InfusePlayCapsuleButton(item: currentItem) {
                 store.playItem(currentItem)

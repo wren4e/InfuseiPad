@@ -74,7 +74,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("INFUSEiPAD")
+                    Text("DIM")
                         .font(.system(size: 16, weight: .heavy))
                         .foregroundStyle(.white)
                     Text("PRO")
@@ -567,7 +567,7 @@ struct SettingsView: View {
             }
             .infuseCardSurface(cornerRadius: 14)
 
-            Text("When TMDB API Key is left empty, InfuseiPad automatically fetches separate posters and 16:9 widescreen backdrops via JustWatch & TVMaze.")
+            Text("When TMDB API Key is left empty, Dim automatically fetches separate posters, transparent title logos, and 16:9 widescreen backdrops.")
                 .font(.system(size: 13))
                 .foregroundStyle(InfuseTheme.textSecondary)
                 .padding(.horizontal, 6)
@@ -643,8 +643,8 @@ struct SettingsView: View {
 
     private var aboutCard: some View {
         VStack(spacing: 0) {
-            let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
-            infoRow("App", "InfuseiPad")
+            let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.0"
+            infoRow("App", "Dim")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("Version", appVer)
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)

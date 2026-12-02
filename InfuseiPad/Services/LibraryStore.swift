@@ -39,6 +39,7 @@ final class LibraryStore: ObservableObject {
         Task {
             await prefetchCachedArtwork()
             await scanAllLocalSources()
+            await backfillMissingLogos()
         }
     }
 
@@ -71,8 +72,13 @@ final class LibraryStore: ObservableObject {
     }
 
     private func ensureAppDocumentsSource() {
-        if !sources.contains(where: { $0.type == .appDocuments }) {
-            let src = SavedSource(name: "On My iPad · InfuseiPad", type: .appDocuments, urlString: appDocumentsURL.absoluteString)
+        if let idx = sources.firstIndex(where: { $0.type == .appDocuments }) {
+            if sources[idx].name == "On My iPad · InfuseiPad" {
+                sources[idx].name = "On My iPad · Dim"
+                saveState()
+            }
+        } else {
+            let src = SavedSource(name: "On My iPad · Dim", type: .appDocuments, urlString: appDocumentsURL.absoluteString)
             sources.insert(src, at: 0)
             saveState()
         }
@@ -578,6 +584,7 @@ final class LibraryStore: ObservableObject {
                 updated.posterURLString = old.posterURLString ?? item.posterURLString
                 updated.backdropURLString = old.backdropURLString ?? item.backdropURLString
                 updated.episodeStillURLString = old.episodeStillURLString ?? item.episodeStillURLString
+                updated.logoURLString = old.logoURLString ?? item.logoURLString
                 updated.posterPath = old.posterPath ?? item.posterPath
                 updated.backdropPath = old.backdropPath ?? item.backdropPath
                 if old.duration > 0 { updated.duration = old.duration }
@@ -590,8 +597,48 @@ final class LibraryStore: ObservableObject {
     }
 
     func prefetchCachedArtwork() async {
-        let urls = items.flatMap { [$0.posterURLString, $0.backdropURLString, $0.episodeStillURLString] }
+        let urls = items.flatMap { [$0.posterURLString, $0.backdropURLString, $0.episodeStillURLString, $0.logoURLString] }
         await ArtworkCache.shared.prefetch(urlStrings: urls)
+    }
+
+    func backfillMissingLogos() async {
+        guard settings.fetchOnlineMetadata else { return }
+        var seenTitles = Set<String>()
+        var updatedAny = false
+
+        for idx in items.indices {
+            if items[idx].logoURLString != nil { continue }
+            let lookup = (items[idx].seriesTitle ?? items[idx].title).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !lookup.isEmpty else { continue }
+            let key = "\(lookup.lowercased())_\(items[idx].mediaType == .episode)"
+            if seenTitles.contains(key) { continue }
+            seenTitles.insert(key)
+
+            let snapshot = items[idx]
+            if let logo = await MetadataService.shared.resolveLogoURL(
+                title: lookup,
+                year: snapshot.year,
+                isTV: snapshot.mediaType == .episode,
+                tmdbApiKey: settings.tmdbApiKey
+            ) {
+                for j in items.indices {
+                    let t = (items[j].seriesTitle ?? items[j].title).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if t.caseInsensitiveCompare(lookup) == .orderedSame && items[j].logoURLString == nil {
+                        items[j].logoURLString = logo
+                    }
+                }
+                if let url = URL(string: logo) {
+                    _ = await ArtworkCache.shared.image(for: url)
+                }
+                updatedAny = true
+            }
+        }
+        if updatedAny {
+            if let sel = selectedDetailItem, let refreshed = items.first(where: { $0.id == sel.id }) {
+                selectedDetailItem = refreshed
+            }
+            saveState()
+        }
     }
 
     func ensureFallbackBackdropFrame(itemId: String) async {
@@ -617,7 +664,8 @@ final class LibraryStore: ObservableObject {
         await ArtworkCache.shared.prefetch(urlStrings: [
             meta.posterURLString,
             meta.backdropURLString,
-            meta.episodeStillURLString
+            meta.episodeStillURLString,
+            meta.logoURLString
         ])
         guard let currentIdx = items.firstIndex(where: { $0.id == itemId }) else { return }
         if meta.duration > 0 { items[currentIdx].duration = meta.duration }
@@ -637,6 +685,7 @@ final class LibraryStore: ObservableObject {
         if let p = meta.posterURLString { items[currentIdx].posterURLString = p }
         if let b = meta.backdropURLString { items[currentIdx].backdropURLString = b }
         if let es = meta.episodeStillURLString { items[currentIdx].episodeStillURLString = es }
+        if let logo = meta.logoURLString { items[currentIdx].logoURLString = logo }
         if let bp = meta.backdropPath { items[currentIdx].backdropPath = bp }
         if let y = meta.year, items[currentIdx].year == nil { items[currentIdx].year = y }
         refreshSelectedIfNeeded(items[currentIdx])
