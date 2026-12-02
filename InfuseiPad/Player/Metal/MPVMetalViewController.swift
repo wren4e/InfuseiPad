@@ -77,6 +77,9 @@ final class MPVMetalViewController: UIViewController {
     func cleanup() {
         guard !isCleanedUp else { return }
         isCleanedUp = true
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         NotificationCenter.default.removeObserver(self)
         guard let handle = mpv else { return }
         mpv = nil
@@ -422,6 +425,11 @@ final class MPVMetalViewController: UIViewController {
                             print("[mpv] end-file error: \(message)")
                             DispatchQueue.main.async { [weak self] in
                                 self?.onStatus?("Cannot play this file: \(message)", true)
+                            }
+                        } else if endFile.reason == MPV_END_FILE_REASON_EOF {
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, let mpv = self.mpv else { return }
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: MPVProperty.pause, data: true)
                             }
                         }
                     }

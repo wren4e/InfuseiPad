@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct PlayerView: View {
     @EnvironmentObject var store: LibraryStore
+    @Environment(\.scenePhase) private var scenePhase
     let item: MediaItem
     var onBack: () -> Void
 
@@ -168,6 +170,20 @@ struct PlayerView: View {
         }
         .onAppear {
             scheduleAutoHide()
+            updateIdleTimer()
+        }
+        .onChange(of: coordinator.isPaused) { _, _ in
+            updateIdleTimer()
+        }
+        .onChange(of: coordinator.hasError) { _, _ in
+            updateIdleTimer()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                updateIdleTimer()
+            } else {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
         }
         .onChange(of: coordinator.currentTime) { _, newPos in
             if Date().timeIntervalSince(lastSavedAt) >= 5.0 && newPos > 2 {
@@ -179,6 +195,7 @@ struct PlayerView: View {
             coordinator.applySubtitleSettings(updated)
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             hideWorkItem?.cancel()
             if coordinator.currentTime > 2 {
                 store.updateProgress(itemId: item.id, position: coordinator.currentTime, duration: effectiveDuration)
@@ -725,7 +742,13 @@ struct PlayerView: View {
         }
     }
 
+    private func updateIdleTimer() {
+        let shouldStayAwake = (scenePhase == .active) && !coordinator.isPaused && !coordinator.hasError && item.playbackURL != nil
+        UIApplication.shared.isIdleTimerDisabled = shouldStayAwake
+    }
+
     private func exitPlayer() {
+        UIApplication.shared.isIdleTimerDisabled = false
         if coordinator.currentTime > 2 {
             store.updateProgress(itemId: item.id, position: coordinator.currentTime, duration: effectiveDuration)
         }
