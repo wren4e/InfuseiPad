@@ -90,6 +90,55 @@ struct PlayerView: View {
                         .scaleEffect(1.4)
                 }
 
+                // Visible playback diagnostics (never fail silently again)
+                if coordinator.hasError {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(InfuseTheme.orange)
+                        Text("Playback problem")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(coordinator.statusText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
+                        HStack(spacing: 12) {
+                            Button("Retry") {
+                                if let url = item.playbackURL {
+                                    coordinator.play(url)
+                                }
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 9)
+                            .background(InfuseTheme.orange, in: Capsule())
+
+                            Button("Close", action: exitPlayer)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .infuseGlass(in: Capsule())
+                        }
+                    }
+                    .padding(24)
+                    .infuseGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                } else if coordinator.currentTime < 0.5 && !coordinator.isPaused {
+                    VStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text(coordinator.statusText)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .infuseGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .offset(y: -60)
+                }
+
                 // Liquid Glass Transient Gesture Feedback Pill
                 if let text = gestureOverlayText, let icon = gestureOverlayIcon {
                     HStack(spacing: 10) {

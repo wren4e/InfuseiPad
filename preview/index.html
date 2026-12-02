@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>InfuseiPad — Live Interactive Mirror (v0.3.0 Liquid Glass)</title>
+<style>
+  :root {
+    --black: #000000;
+    --card: #1C1C1E;
+    --sidebar: #222226;
+    --elevated: #2C2C2E;
+    --selected: #161618;
+    --orange: #FF8000;
+    --orange-warm: #FF9F0A;
+    --fg: #FFFFFF;
+    --fg2: #8E8E93;
+    --fg3: #636366;
+    --hairline: rgba(255,255,255,0.09);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--black); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  button, input, select { font-family: inherit; }
+
+  #app { position: relative; width: 100vw; height: 100dvh; background: var(--black); overflow: hidden; }
+  .tab-pane { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+  .hidden { display: none !important; }
+
+  /* Apple Liquid Glass Material Simulation */
+  .liquid-glass {
+    background: linear-gradient(155deg, rgba(255,255,255,0.16) 0%, rgba(36,36,42,0.50) 42%, rgba(20,20,24,0.62) 100%);
+    backdrop-filter: blur(34px) saturate(210%) brightness(1.06);
+    -webkit-backdrop-filter: blur(34px) saturate(210%) brightness(1.06);
+    border: 0.85px solid rgba(255,255,255,0.24);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.34),
+      inset 0 -1px 0 rgba(255,255,255,0.08),
+      0 14px 36px rgba(0,0,0,0.58);
+    transition: transform 0.16s cubic-bezier(0.22,1,0.36,1), filter 0.16s;
+  }
+  .liquid-glass-interactive:active { transform: scale(0.95); filter: brightness(1.12); }
+
+  /* Floating Bottom Pill Tab Bar */
+  .floating-tabbar {
+    position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 40;
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 999px;
+  }
+  .tab-btn {
+    width: 58px; height: 40px; border: none; border-radius: 999px;
+    background: transparent; color: rgba(255,255,255,0.88);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background 0.18s, color 0.18s, transform 0.14s;
+  }
+  .tab-btn:active { transform: scale(0.92); }
+  .tab-btn.active {
+    background: rgba(255,255,255,0.18);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.3);
+    color: var(--orange);
+  }
+  .tab-btn svg { width: 20px; height: 20px; }
+
+  /* HOME VIEW */
+  .home-scroll { padding: 18px 0 110px; }
+  .home-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 28px; margin-bottom: 24px;
+  }
+  .home-header h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
+  .pill-actions {
+    display: flex; align-items: center; gap: 16px;
+    padding: 9px 16px; border-radius: 999px;
+    position: relative;
+  }
+  .icon-btn { background: none; border: none; color: #fff; cursor: pointer; display: flex; padding: 2px; }
+  .sort-menu {
+    position: absolute; top: 48px; right: 0; width: 175px; z-index: 60;
+    border-radius: 16px; overflow: hidden;
+  }
+  .sort-menu button {
+    width: 100%; background: none; border: none; color: #fff; text-align: left;
+    padding: 11px 14px; font-size: 14px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 0.5px solid var(--hairline);
+  }
+  .sort-menu button:last-child { border-bottom: none; }
+  .sort-menu button:hover { background: rgba(255,255,255,0.10); }
+
+  .hscroll {
+    display: flex; gap: 16px; overflow-x: auto; padding: 0 28px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .hscroll::-webkit-scrollbar { display: none; }
+
+  .progress-track { width: 100%; height: 3px; background: rgba(255,255,255,0.22); border-radius: 99px; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--orange); border-radius: 99px; }
+
+  /* Portrait Poster Card (2:3) */
+  .poster-card { flex: 0 0 142px; cursor: pointer; }
+  .poster-card.grid-item { flex: initial; width: 100%; }
+  .poster-wrap {
+    position: relative; width: 100%; aspect-ratio: 2/3; border-radius: 10px;
+    overflow: hidden; background: var(--card); border: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .poster-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ep-badge {
+    position: absolute; left: 7px; bottom: 7px; padding: 3px 7px; border-radius: 999px;
+    background: rgba(0,0,0,0.74); border: 0.5px solid rgba(255,255,255,0.22);
+    font-size: 10px; font-weight: 700; color: #fff;
+  }
+  .unwatched-tri {
+    position: absolute; top: 0; right: 0; width: 24px; height: 24px;
+    background: var(--orange); clip-path: polygon(0 0, 100% 0, 100% 100%);
+  }
+  .poster-card .p-title { margin-top: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .poster-card .p-sub { margin-top: 2px; font-size: 11.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Empty Welcome State */
+  .empty-welcome {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    padding: 70px 32px; gap: 22px;
+  }
+  .empty-icon {
+    width: 82px; height: 82px; border-radius: 24px;
+    background: linear-gradient(135deg, #FF8000, #B8400A);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .empty-btns { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+  .cta-btn {
+    border: none; border-radius: 999px; padding: 13px 22px; font-size: 15px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  }
+  .cta-orange { background: var(--orange); color: #fff; }
+  .cta-dark { background: var(--elevated); color: #fff; }
+  .cta-outline { background: var(--card); color: var(--orange); border: 1px solid rgba(255,128,0,0.45); }
+
+  /* SPLIT VIEWS (Search / Files / Settings) */
+  .split-view { display: flex; width: 100%; height: 100%; overflow: hidden; }
+  .split-divider { width: 1px; background: var(--hairline); flex-shrink: 0; }
+  .sidebar-col { width: 270px; flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--black); }
+  .main-col { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+
+  /* Search Sidebar & Grid */
+  .search-title { text-align: center; font-size: 20px; font-weight: 700; margin: 16px 0 14px; }
+  .search-pill {
+    margin: 0 16px 14px; padding: 9px 12px; border-radius: 999px; background: var(--card);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .search-pill input { background: none; border: none; outline: none; color: #fff; font-size: 15px; width: 100%; }
+  .cat-list { flex: 1; overflow-y: auto; padding-bottom: 100px; }
+  .cat-row {
+    width: 100%; background: none; border: none; color: rgba(255,255,255,0.85);
+    padding: 13px 18px; text-align: left; font-size: 16px; cursor: pointer;
+    border-bottom: 0.5px solid var(--hairline); display: block;
+  }
+  .cat-row.active { background: rgba(44,44,46,0.8); color: #fff; font-weight: 600; }
+
+  .right-topbar { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px 10px; }
+  .circle-btn {
+    width: 40px; height: 40px; border-radius: 50%;
+    color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .seg-pill { display: inline-flex; background: var(--card); border-radius: 9px; padding: 2px; margin: 0 auto 14px; }
+  .seg-pill button {
+    border: none; background: none; color: var(--fg2); padding: 6px 28px; border-radius: 7px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .seg-pill button.active { background: #636366; color: #fff; }
+  .poster-grid {
+    flex: 1; overflow-y: auto; padding: 4px 24px 110px;
+    display: grid; gap: 20px 14px; align-content: start;
+  }
+  .genre-stack { flex: 1; overflow-y: auto; padding: 6px 24px 110px; display: flex; flex-direction: column; gap: 16px; }
+  .genre-card {
+    height: 150px; border-radius: 16px; border: 0.7px solid rgba(255,255,255,0.14);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px; font-weight: 700; color: #fff; cursor: pointer;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.4);
+  }
+
+  /* FILES & SOURCES VIEW */
+  .files-wrap { display: flex; gap: 12px; padding: 14px; width: 100%; height: 100%; }
+  .files-sidebar {
+    width: 280px; flex-shrink: 0; border-radius: 18px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .files-sb-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; }
+  .files-sb-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+  .proto-badge {
+    width: 28px; height: 28px; border-radius: 7px; font-size: 9px; font-weight: 800; color: #fff;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .sb-row {
+    width: 100%; background: none; border: none; color: #fff; padding: 11px 16px;
+    display: flex; align-items: center; gap: 12px; cursor: pointer; text-align: left; font-size: 15px;
+  }
+  .sb-row.selected { background: rgba(0,0,0,0.45); }
+  .storage-box { margin: auto 14px 92px; padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); }
+  .files-right { flex: 1; overflow-y: auto; padding: 10px 28px 110px; }
+  .inset-label { font-size: 13.5px; color: var(--fg2); margin: 18px 0 8px 12px; }
+  .inset-card { background: var(--card); border-radius: 14px; overflow: hidden; }
+  .inset-row {
+    width: 100%; background: none; border: none; color: #fff; padding: 13px 16px;
+    display: flex; align-items: center; gap: 14px; text-align: left; cursor: pointer;
+    border-bottom: 0.5px solid var(--hairline);
+  }
+  .inset-row:last-child { border-bottom: none; }
+
+  /* SETTINGS VIEW */
+  .pro-banner { margin: 0 16px 10px; padding: 16px; border-radius: 14px; background: linear-gradient(135deg, #FF8000, #7A3814); }
+  .pro-pill { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.8); margin-left: 6px; }
+  .set-cat-row {
+    width: 100%; background: none; border: none; color: #fff; padding: 12px 14px;
+    border-radius: 10px; display: flex; align-items: center; gap: 12px; cursor: pointer; font-size: 15.5px;
+  }
+  .set-cat-row.active { background: var(--card); font-weight: 600; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 0.5px solid var(--hairline); font-size: 16px;
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-slider-row {
+    padding: 12px 16px; border-bottom: 0.5px solid var(--hairline); font-size: 16px;
+  }
+  .setting-slider-row input[type=range] { width: 100%; accent-color: var(--orange); margin-top: 8px; }
+  .swatch-dot {
+    width: 26px; height: 26px; border-radius: 50%; cursor: pointer; border: 1px solid rgba(255,255,255,0.28);
+  }
+  .swatch-dot.active { border: 3px solid var(--orange); transform: scale(1.1); }
+  .sub-preview-box {
+    position: relative; height: 170px; border-radius: 16px; overflow: hidden; margin-bottom: 18px;
+    background: linear-gradient(135deg, #1E2947, #0F141E); border: 0.8px solid rgba(255,255,255,0.14);
+  }
+  .sub-preview-text {
+    position: absolute; left: 50%; transform: translate(-50%,-50%); white-space: nowrap; font-weight: 600;
+  }
+  .toggle {
+    width: 50px; height: 30px; border-radius: 999px; background: #39393D;
+    position: relative; border: none; cursor: pointer; transition: background 0.2s;
+  }
+  .toggle.on { background: var(--orange); }
+  .toggle::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px;
+    border-radius: 50%; background: #fff; transition: transform 0.2s;
+  }
+  .toggle.on::after { transform: translateX(20px); }
+
+  /* MEDIA DETAIL OVERLAY */
+  #detail-overlay { position: fixed; inset: 0; z-index: 70; background: var(--black); overflow-y: auto; }
+  .detail-top-btns {
+    position: fixed; top: 20px; left: 26px; right: 26px; z-index: 80;
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+  .detail-top-btns button {
+    pointer-events: auto; width: 42px; height: 42px; border-radius: 50%;
+    color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .hero-wrap { position: relative; width: 100%; height: 520px; overflow: hidden; }
+  .hero-wrap img.backdrop { width: 100%; height: 100%; object-fit: cover; object-position: center 22%; display: block; }
+  .hero-scrim {
+    position: absolute; inset: 0;
+    background: linear-gradient(to bottom, rgba(0,0,0,0) 22%, rgba(0,0,0,0.68) 65%, #000 100%);
+  }
+  .hero-cols {
+    position: absolute; left: 0; right: 0; bottom: 22px; padding: 0 32px;
+    display: flex; align-items: flex-end; gap: 36px;
+  }
+  .detail-left { width: 260px; flex-shrink: 0; }
+  .detail-wordmark { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; margin: 0 0 16px; text-shadow: 0 2px 10px rgba(0,0,0,0.7); }
+  .resume-pill {
+    position: relative; width: 100%; height: 44px; border-radius: 999px; border: none;
+    background: rgba(255,255,255,0.28); overflow: hidden; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 15px; font-weight: 700; color: #18181A;
+  }
+  .resume-fill { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; }
+  .resume-label { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; }
+  .action-strip { display: flex; justify-content: space-between; margin-top: 16px; }
+  .act-circle {
+    width: 42px; height: 42px; border-radius: 50%;
+    color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .act-circle.active { background: #fff !important; color: #000 !important; }
+  .detail-right { flex: 1; min-width: 0; }
+  .meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; color: var(--fg2); margin-top: 10px; }
+  .meta-box { padding: 2px 6px; border: 1px solid rgba(142,142,147,0.6); border-radius: 4px; font-size: 11px; font-weight: 600; }
+
+  /* FULLSCREEN PLAYER (Liquid Glass HUD + Live Subtitle Renderer) */
+  #player-overlay { position: fixed; inset: 0; z-index: 100; background: #000; }
+  #player-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #player-sub-text {
+    position: absolute; left: 50%; transform: translate(-50%,-50%);
+    pointer-events: none; z-index: 105; text-align: center; font-weight: 600; white-space: nowrap;
+  }
+  .player-hud { position: absolute; inset: 0; pointer-events: none; transition: opacity 0.22s; z-index: 110; }
+  .player-hud.hidden-hud { opacity: 0; }
+  .player-hud > * { pointer-events: auto; }
+  .hud-top-scrim {
+    position: absolute; top: 0; left: 0; right: 0; height: 110px; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent);
+  }
+  .hud-bot-scrim {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 230px; pointer-events: none;
+    background: linear-gradient(to top, rgba(0,0,0,0.68), transparent);
+  }
+  .hud-topbar {
+    position: relative; display: flex; justify-content: space-between; align-items: center;
+    padding: 20px 28px 0;
+  }
+  .hud-pill {
+    border-radius: 999px; color: #fff; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .hud-bottom-glass {
+    position: absolute; left: 28px; right: 28px; bottom: 22px;
+    padding: 16px 20px; border-radius: 24px;
+  }
+  .seek-wrap { position: relative; height: 26px; display: flex; align-items: center; cursor: pointer; }
+  .seek-track { width: 100%; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.24); position: relative; }
+  .seek-fill { height: 100%; border-radius: 999px; background: rgba(255,255,255,0.92); }
+  .seek-tick {
+    position: absolute; top: 50%; transform: translate(-50%,-50%);
+    width: 3px; height: 14px; border-radius: 2px; background: #fff;
+  }
+  .popover-card {
+    position: absolute; right: 28px; bottom: 204px; width: 330px; z-index: 120;
+    border-radius: 20px; padding: 10px 6px 8px;
+  }
+  .pop-label { font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.62); padding: 4px 14px 8px; letter-spacing: 0.04em; }
+  .pop-row {
+    width: 100%; border: none; background: none; color: #fff; padding: 10px 14px;
+    border-radius: 10px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 14.5px; cursor: pointer; text-align: left;
+  }
+  .pop-row.selected { background: #fff; color: #000; font-weight: 600; }
+  .gesture-pill {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    padding: 12px 20px; border-radius: 999px; font-size: 16px; font-weight: 700;
+    display: flex; align-items: center; gap: 10px; pointer-events: none; z-index: 130;
+  }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 150; background: rgba(0,0,0,0.72);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-box {
+    width: 440px; max-width: 92vw; background: var(--card); border-radius: 18px;
+    border: 0.8px solid rgba(255,255,255,0.16); padding: 20px;
+  }
+  .modal-box input {
+    width: 100%; background: var(--elevated); border: none; border-radius: 10px;
+    color: #fff; padding: 11px 13px; margin-bottom: 10px; font-size: 14px;
+  }
+
+  @media (max-width: 820px) {
+    .sidebar-col, .files-sidebar { width: 215px; }
+    .hero-cols { flex-direction: column; align-items: flex-start; gap: 14px; }
+    .detail-left { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tab-home" class="tab-pane home-scroll"></div>
+  <div id="tab-search" class="tab-pane hidden"></div>
+  <div id="tab-files" class="tab-pane hidden"></div>
+  <div id="tab-settings" class="tab-pane hidden"></div>
+
+  <!-- FLOATING LIQUID GLASS TAB BAR -->
+  <nav id="floating-tabbar" class="floating-tabbar liquid-glass">
+    <button class="tab-btn active" data-tab="home" title="Home">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.5 4.8c0-1.1 1.2-1.8 2.2-1.2l11.2 6.8c.9.5.9 1.9 0 2.4L8.7 19.6c-1 .6-2.2-.1-2.2-1.2V4.8z"/></svg>
+    </button>
+    <button class="tab-btn" data-tab="search" title="Search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    </button>
+    <button class="tab-btn" data-tab="files" title="Files">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4.6l2 2.4H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>
+    </button>
+    <button class="tab-btn" data-tab="settings" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </nav>
+
+  <div id="detail-overlay" class="hidden"></div>
+
+  <div id="player-overlay" class="hidden">
+    <video id="player-video" playsinline preload="metadata"></video>
+    <div id="player-sub-text"></div>
+    <div id="player-gesture" class="gesture-pill liquid-glass hidden"></div>
+    <div id="player-hud" class="player-hud"></div>
+  </div>
+
+  <input id="local-video-input" type="file" accept="video/*,.mkv,.avi,.mov,.mp4" class="hidden">
+  <input id="local-sub-input" type="file" accept=".srt,.vtt,.ass" class="hidden">
+  <div id="modal-root"></div>
+</div>
+
+<script>
+const SAMPLE_VIDEO = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
+
+const MADMEN_EPS = Array.from({length: 10}, (_, i) => {
+  const ep = i + 1;
+  const names = ["Smoke Gets in Your Eyes","Ladies Room","Marriage of Figaro","New Amsterdam","5G","Babylon","Red in the Face","The Hobo Code","Shoot","Long Weekend"];
+  return {
+    id: `madmen_s1e${ep}`, sourceId: "src-ipad", title: "Mad Men", seriesTitle: "Mad Men",
+    originalFilename: `Mad.Men.S01E${String(ep).padStart(2,'0')}.1080p.HEVC.mkv`, mediaType: "episode",
+    season: 1, episode: ep, episodeTitle: names[i], year: 2007,
+    overview: "Don continues to conceal his increasingly complicated personal life in 1960s New York advertising while Sterling Cooper navigates major client accounts.",
+    genres: ["Drama"], duration: 2880, watchedSeconds: ep === 1 ? 2880 : (ep === 2 ? 99 : 0),
+    isWatched: ep === 1, isFavorite: true, isBookmarked: ep === 2,
+    resolution: "1080p", codec: "HEVC · DTS", contentRating: "TV-14", rating: "8.7",
+    art: "art/madmen.jpg",
+    backdrop: "art/madmen_bg.jpg",
+    still: `art/madmen_e${ep}.jpg`,
+    size: "2.35 GB", url: SAMPLE_VIDEO, isDemo: true
+  };
+});
+
+const SUB_FONTS = ["Geeza Pro","SF Pro","Helvetica Neue","Avenir Next","Georgia","Menlo","Arial"];
+const SUB_COLORS = [
+  {name:"White", hex:"#FFFFFF"},
+  {name:"Yellow", hex:"#FFD60A"},
+  {name:"Cyan", hex:"#00E5FF"},
+  {name:"Orange", hex:"#FF9F0A"},
+  {name:"Green", hex:"#A8FF78"}
+];
+
+const state = {
+  tab: "home",
+  sortOrder: "Title",
+  showSortMenu: false,
+  homeGridCols: 6,
+  searchFilter: "Recently Added",
+  searchQuery: "",
+  selectedGenre: null,
+  scopeFilter: "All",
+  gridCols: 6,
+  filesMode: "addShare",
+  sharesExpanded: true,
+  settingsCategory: "Subtitles",
+  detailItemId: null,
+  expandOverview: false,
+  playingItemId: null,
+  playerPopover: null,
+  aspectMode: "Fit",
+  playbackSpeed: 1.0,
+  selectedAudio: 0,
+  selectedSub: 1,
+  audioTracks: ["English · Dolby Digital 5.1 (Default)", "Persian Dubbed · AAC", "Director Commentary · Stereo"],
+  subTracks: ["Off", "Persian (SRT)", "English (ASS)", "Arabic (SRT)"],
+  settings: {
+    showFilenames: false,
+    showWatchedIndicators: true,
+    autoResume: true,
+    hardwareDecoding: true,
+    seekInterval: 15,
+    subtitleScale: 1.0,
+    subtitleFont: "Geeza Pro",
+    subtitleColorHex: "#FFFFFF",
+    subtitleShadowOffset: 1.5,
+    subtitleBorderSize: 2.0,
+    subtitlePosition: 90,
+    preferredLang: "fa,en",
+    fetchOnlineMetadata: true,
+    tmdbApiKey: ""
+  },
+  sources: [
+    { id: "src-ipad", name: "Local Files", type: "IPAD", color: "#7A47E6" },
+    { id: "src-nas", name: "Home NAS (WebDAV)", type: "DAV", color: "#248FF0" },
+    { id: "src-jf", name: "Jellyfin Server", type: "JF", color: "#7A40D9" }
+  ],
+  items: [
+    ...MADMEN_EPS,
+    {
+      id: "dune2", sourceId: "src-nas", title: "Dune: Part Two",
+      originalFilename: "Dune.Part.Two.2024.2160p.HDR.Atmos.mkv", mediaType: "movie", year: 2024,
+      overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family. Facing a choice between the love of his life and the fate of the known universe.",
+      genres: ["Sci-Fi", "Adventure"], duration: 9960, watchedSeconds: 3120, isWatched: false, isFavorite: true, isBookmarked: false,
+      resolution: "4K", codec: "HEVC · HDR · Atmos", contentRating: "PG-13", rating: "8.5",
+      art: "art/dune2.jpg", backdrop: "art/dune2_bg.jpg", size: "42.3 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "bladerunner2049", sourceId: "src-nas", title: "Blade Runner 2049",
+      originalFilename: "Blade.Runner.2049.2017.2160p.DV.DTS.mkv", mediaType: "movie", year: 2017,
+      overview: "Young Blade Runner K's discovery of a long-buried secret leads him to track down former Blade Runner Rick Deckard, who's been missing for thirty years.",
+      genres: ["Sci-Fi", "Thriller"], duration: 9840, watchedSeconds: 6100, isWatched: false, isFavorite: true, isBookmarked: true,
+      resolution: "4K", codec: "DV · DTS-HD", contentRating: "R", rating: "8.0",
+      art: "art/bladerunner2049.jpg", backdrop: "art/bladerunner2049_bg.jpg", size: "58.7 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "spiderverse", sourceId: "src-jf", title: "Spider-Man: Across the Spider-Verse",
+      originalFilename: "Spider.Man.Across.The.Spider.Verse.2023.2160p.HDR.mkv", mediaType: "movie", year: 2023,
+      overview: "Miles Morales catapults across the Multiverse, where he encounters a team of Spider-People charged with protecting its very existence.",
+      genres: ["Animation", "Action", "Adventure"], duration: 8400, watchedSeconds: 1927, isWatched: false, isFavorite: true, isBookmarked: false,
+      resolution: "4K", codec: "HEVC · Dolby", contentRating: "PG", rating: "8.6",
+      art: "art/spiderverse.jpg", backdrop: "art/spiderverse_bg.jpg", size: "28.4 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "inception", sourceId: "src-ipad", title: "Inception",
+      originalFilename: "Inception.2010.1080p.BluRay.x264.mkv", mediaType: "movie", year: 2010,
+      overview: "A thief who steals corporate secrets through the use of dream-sharing technology is given the inverse task of planting an idea into the mind of a C.E.O.",
+      genres: ["Action", "Sci-Fi", "Thriller"], duration: 8880, watchedSeconds: 0, isWatched: false, isFavorite: false, isBookmarked: false,
+      resolution: "1080p", codec: "H.264 · DTS", contentRating: "PG-13", rating: "8.8",
+      art: "art/inception.jpg", backdrop: "art/inception_bg.jpg", size: "14.8 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "interstellar", sourceId: "src-nas", title: "Interstellar",
+      originalFilename: "Interstellar.2014.2160p.IMAX.HDR.mkv", mediaType: "movie", year: 2014,
+      overview: "A team of explorers travel through a wormhole in space in an attempt to ensure humanity's survival.",
+      genres: ["Sci-Fi", "Drama"], duration: 10140, watchedSeconds: 10140, isWatched: true, isFavorite: true, isBookmarked: false,
+      resolution: "4K", codec: "HEVC · HDR", contentRating: "PG-13", rating: "8.7",
+      art: "art/interstellar.jpg", backdrop: "art/interstellar_bg.jpg", size: "61.2 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "thebatman", sourceId: "src-jf", title: "The Batman",
+      originalFilename: "The.Batman.2022.2160p.DV.mkv", mediaType: "movie", year: 2022,
+      overview: "When a sadistic serial killer begins murdering key political figures in Gotham, Batman is forced to investigate the city's hidden corruption.",
+      genres: ["Action", "Thriller"], duration: 10560, watchedSeconds: 0, isWatched: false, isFavorite: false, isBookmarked: false,
+      resolution: "4K", codec: "DV · Atmos", contentRating: "PG-13", rating: "7.8",
+      art: "art/thebatman.jpg", backdrop: "art/thebatman_bg.jpg", size: "34.1 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "arrival", sourceId: "src-ipad", title: "Arrival",
+      originalFilename: "Arrival.2016.1080p.BluRay.mkv", mediaType: "movie", year: 2016,
+      overview: "A linguist works with the military to communicate with alien lifeforms after twelve mysterious spacecraft appear around the world.",
+      genres: ["Sci-Fi", "Drama"], duration: 6960, watchedSeconds: 0, isWatched: true, isFavorite: false, isBookmarked: false,
+      resolution: "1080p", codec: "HEVC · DTS", contentRating: "PG-13", rating: "7.9",
+      art: "art/arrival.jpg", backdrop: "art/arrival_bg.jpg", size: "11.2 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "gravity", sourceId: "src-ipad", title: "Gravity",
+      originalFilename: "Gravity.2013.1080p.BluRay.mkv", mediaType: "movie", year: 2013,
+      overview: "Two astronauts work together to survive after an accident leaves them stranded in space.",
+      genres: ["Sci-Fi", "Thriller"], duration: 5460, watchedSeconds: 0, isWatched: false, isFavorite: false, isBookmarked: false,
+      resolution: "1080p", codec: "H.264 · Atmos", contentRating: "PG-13", rating: "7.7",
+      art: "art/gravity.jpg", backdrop: "art/gravity_bg.jpg", size: "9.8 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "thematrix", sourceId: "src-nas", title: "The Matrix",
+      originalFilename: "The.Matrix.1999.2160p.HDR.mkv", mediaType: "movie", year: 1999,
+      overview: "A computer hacker learns from mysterious rebels about the true nature of his reality and his role in the war against its controllers.",
+      genres: ["Action", "Sci-Fi"], duration: 8160, watchedSeconds: 0, isWatched: true, isFavorite: true, isBookmarked: false,
+      resolution: "4K", codec: "HEVC · Atmos", contentRating: "R", rating: "8.7",
+      art: "art/thematrix.jpg", backdrop: "art/thematrix_bg.jpg", size: "48.0 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "planetearth2", sourceId: "src-jf", title: "Planet Earth II", seriesTitle: "Planet Earth II",
+      originalFilename: "Planet.Earth.II.S01E03.Jungles.2160p.HDR.mkv", mediaType: "episode",
+      season: 1, episode: 3, episodeTitle: "Jungles", year: 2016,
+      overview: "Explore the jungles of the world, home to the richest variety of life on Earth, captured in breathtaking ultra high definition.",
+      genres: ["Documentary"], duration: 3480, watchedSeconds: 2088, isWatched: false, isFavorite: false, isBookmarked: false,
+      resolution: "4K", codec: "HEVC · HDR", contentRating: "TV-G", rating: "9.5",
+      art: "art/planetearth2.jpg", backdrop: "art/planetearth2_bg.jpg", still: "art/planetearth2_bg.jpg", size: "8.4 GB", url: SAMPLE_VIDEO, isDemo: true
+    },
+    {
+      id: "theoffice", sourceId: "src-ipad", title: "The Office", seriesTitle: "The Office",
+      originalFilename: "The.Office.S04E01.Fun.Run.1080p.mkv", mediaType: "episode",
+      season: 4, episode: 1, episodeTitle: "Fun Run", year: 2007,
+      overview: "Michael accidentally hits Meredith with his car in the Dunder Mifflin parking lot and tries to make amends by organizing a charity 5K run.",
+      genres: ["Comedy"], duration: 2520, watchedSeconds: 0, isWatched: true, isFavorite: true, isBookmarked: false,
+      resolution: "1080p", codec: "H.264 · AAC", contentRating: "TV-14", rating: "9.0",
+      art: "art/theoffice.jpg", backdrop: "art/theoffice_bg.jpg", still: "art/theoffice_bg.jpg", size: "1.6 GB", url: SAMPLE_VIDEO, isDemo: true
+    }
+  ]
+};
+
+let demoBackup = [...state.items];
+
+function fmtTime(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+function fmtHMS(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+function subtitleLine(it) {
+  if (it.mediaType === "episode" && it.season && it.episode) {
+    return `S${it.season} · E${it.episode}${it.episodeTitle ? " - " + it.episodeTitle : ""}`;
+  }
+  const parts = [];
+  if (it.year) parts.push(it.year);
+  if (it.resolution) parts.push(it.resolution);
+  return parts.join(" · ") || "Video";
+}
+function sorted(list) {
+  const arr = [...list];
+  if (state.sortOrder === "Release Year") return arr.sort((a,b) => (b.year||0) - (a.year||0));
+  if (state.sortOrder === "Date Added") return arr.reverse();
+  return arr.sort((a,b) => a.title.localeCompare(b.title));
+}
+function esc(s) {
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function subtitleCSS(baseSize=18) {
+  const s = state.settings;
+  const px = Math.round(baseSize * s.subtitleScale);
+  const b = s.subtitleBorderSize;
+  const sh = s.subtitleShadowOffset;
+  const outlineShadow = b > 0
+    ? `0 0 ${b}px #000, 0 0 ${b}px #000, ${b*0.6}px ${b*0.6}px 0 #000, -${b*0.6}px -${b*0.6}px 0 #000`
+    : "none";
+  const drop = sh > 0 ? `${outlineShadow !== 'none' ? outlineShadow + ',' : ''} ${sh}px ${sh}px 3px rgba(0,0,0,0.9)` : outlineShadow;
+  return `font-family:"${s.subtitleFont}", -apple-system, sans-serif; font-size:${px}px; color:${s.subtitleColorHex}; top:${s.subtitlePosition}%; text-shadow:${drop};`;
+}
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.tab = btn.dataset.tab;
+    state.showSortMenu = false;
+    renderAll();
+  });
+});
+
+function renderAll() {
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === state.tab));
+  ["home","search","files","settings"].forEach(t => {
+    document.getElementById("tab-" + t).classList.toggle("hidden", state.tab !== t);
+  });
+  document.getElementById("floating-tabbar").classList.toggle("hidden", !!(state.detailItemId || state.playingItemId));
+
+  if (state.tab === "home") renderHome();
+  if (state.tab === "search") renderSearch();
+  if (state.tab === "files") renderFiles();
+  if (state.tab === "settings") renderSettings();
+  renderDetail();
+}
+
+function buildUnifiedEntries(items) {
+  const movies = [];
+  const seriesMap = {};
+  for (const it of items) {
+    if (it.mediaType === "episode") {
+      const key = (it.seriesTitle || it.title).trim().toLowerCase();
+      if (!seriesMap[key]) seriesMap[key] = [];
+      seriesMap[key].push(it);
+    } else {
+      movies.push({ kind: "movie", id: it.id, title: it.title, year: it.year, isWatched: it.isWatched, isFavorite: it.isFavorite, genres: it.genres || [], primary: it, epCount: null, sub: subtitleLine(it) });
+    }
+  }
+  const series = Object.entries(seriesMap).map(([key, eps]) => {
+    eps.sort((a,b) => ((a.season||0)-(b.season||0)) || ((a.episode||0)-(b.episode||0)));
+    const rep = eps.find(e => e.watchedSeconds > 15 && !e.isWatched) || eps.find(e => !e.isWatched) || eps[0];
+    const seasons = new Set(eps.map(e => e.season || 1)).size;
+    return {
+      kind: "series",
+      id: "series_" + key,
+      title: rep.seriesTitle || rep.title,
+      year: rep.year,
+      isWatched: eps.every(e => e.isWatched),
+      isFavorite: eps.some(e => e.isFavorite),
+      genres: [...new Set(eps.flatMap(e => e.genres || []))],
+      primary: rep,
+      episodes: eps,
+      epCount: eps.length,
+      sub: `${seasons} Season${seasons>1?'s':''} · ${eps.length} Episode${eps.length>1?'s':''}`
+    };
+  });
+  return sorted([...movies, ...series]);
+}
+
+function entryCardHTML(entry, grid=true) {
+  const it = entry.primary;
+  const titleText = (state.settings.showFilenames && !entry.epCount) ? it.originalFilename : entry.title;
+  return `
+    <div class="poster-card ${grid ? 'grid-item' : ''}" onclick="openDetail('${it.id}')">
+      <div class="poster-wrap">
+        <img src="${esc(it.art)}" alt="${esc(entry.title)}">
+        ${state.settings.showWatchedIndicators && !entry.isWatched ? '<div class="unwatched-tri"></div>' : ''}
+        ${entry.epCount && entry.epCount > 1 ? `<div class="ep-badge">${entry.epCount} EP</div>` : ''}
+      </div>
+      <div class="p-title">${esc(titleText)}</div>
+      <div class="p-sub">${esc(entry.sub)}</div>
+    </div>`;
+}
+
+// 1. HOME VIEW
+function renderHome() {
+  const el = document.getElementById("tab-home");
+  const entries = buildUnifiedEntries(state.items);
+
+  el.innerHTML = `
+    <div class="home-header">
+      <h1>Home</h1>
+      <div class="pill-actions liquid-glass liquid-glass-interactive">
+        <button class="icon-btn" style="color:var(--orange);font-size:18px;font-weight:700" onclick="pickLocalVideo()" title="Open Video">+</button>
+        <button class="icon-btn" onclick="state.homeGridCols=state.homeGridCols===6?4:6;renderHome()" title="Grid Size">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        </button>
+        <button class="icon-btn" onclick="toggleSortMenu()" title="Sort">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3 6h18M6 12h12M9 18h6"/></svg>
+        </button>
+        <button class="icon-btn" onclick="rescanPulse()" title="Refresh">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+        ${state.showSortMenu ? `
+          <div class="sort-menu liquid-glass">
+            ${["Title","Date Added","Release Year"].map(opt => `
+              <button onclick="setSort('${opt}')"><span>${opt}</span>${state.sortOrder===opt?'<span style="color:var(--orange)">✓</span>':''}</button>
+            `).join("")}
+          </div>` : ""}
+      </div>
+    </div>
+    ${entries.length === 0 ? `
+      <div class="empty-welcome">
+        <div class="empty-icon">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="#fff"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </div>
+        <h2 style="margin:0;font-size:26px">Your library, beautifully unified</h2>
+        <p style="margin:0;color:var(--fg2);max-width:480px;line-height:1.5">Add a video folder from Files, connect WebDAV or Jellyfin, or open a single movie file.</p>
+        <div class="empty-btns">
+          <button class="cta-btn cta-orange" onclick="goFiles()">Add Folder</button>
+          <button class="cta-btn cta-dark" onclick="pickLocalVideo()">Open Video</button>
+          <button class="cta-btn cta-outline" onclick="loadDemo()">Preview Demo Library</button>
+        </div>
+      </div>
+    ` : `
+      <div class="poster-grid" style="overflow:visible;padding:0 28px 110px;grid-template-columns:repeat(${state.homeGridCols}, minmax(0,1fr));gap:22px 16px">
+        ${entries.map(e => entryCardHTML(e, true)).join("")}
+      </div>
+    `}
+  `;
+}
+
+// 2. SEARCH VIEW
+const BROWSE_CATS = ["All Items","All Movies","All TV Shows","Recently Added","Unwatched","Favorites","By Genre"];
+const GENRE_GRADS = {
+  "Action": "linear-gradient(90deg, #7038C7, #EB5729)",
+  "Adventure": "linear-gradient(90deg, #26477A, #427AAD)",
+  "Animation": "linear-gradient(90deg, #148AAD, #47C75C)",
+  "Comedy": "linear-gradient(90deg, #EB751F, #EB387A)",
+  "Documentary": "linear-gradient(90deg, #384D5C, #617557)",
+  "Drama": "linear-gradient(90deg, #3D2975, #8F387A)",
+  "Sci-Fi": "linear-gradient(90deg, #0F3875, #1AA3CC)",
+  "Thriller": "linear-gradient(90deg, #8C1A29, #2E2E3D)"
+};
+
+function renderSearch() {
+  const el = document.getElementById("tab-search");
+  let list = buildUnifiedEntries(state.items);
+  if (state.searchFilter === "All Movies") list = list.filter(e => e.kind === "movie");
+  if (state.searchFilter === "All TV Shows") list = list.filter(e => e.kind === "series");
+  if (state.searchFilter === "Unwatched") list = list.filter(e => !e.isWatched);
+  if (state.searchFilter === "Favorites") list = list.filter(e => e.isFavorite);
+  if (state.searchFilter === "By Genre" && state.selectedGenre) list = list.filter(e => e.genres.includes(state.selectedGenre));
+  if (state.scopeFilter === "Local") list = list.filter(e => e.primary.sourceId === "src-ipad");
+  if (state.searchQuery.trim()) {
+    const q = state.searchQuery.trim().toLowerCase();
+    list = list.filter(e => e.title.toLowerCase().includes(q) || e.primary.originalFilename.toLowerCase().includes(q));
+  }
+  const allGenres = [...new Set(state.items.flatMap(i => i.genres || []))].sort();
+
+  el.innerHTML = `
+    <div class="split-view">
+      <div class="sidebar-col">
+        <div class="search-title">Search</div>
+        <div class="search-pill">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2.1"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="search-input" placeholder="Search" value="${esc(state.searchQuery)}" oninput="onSearchInput(this.value)">
+        </div>
+        <div class="cat-list">
+          ${BROWSE_CATS.map(c => `<button class="cat-row ${state.searchFilter===c?'active':''}" onclick="selectSearchCat('${c}')">${c}</button>`).join("")}
+        </div>
+      </div>
+      <div class="split-divider"></div>
+      <div class="main-col">
+        <div class="right-topbar">
+          ${state.searchFilter==="By Genre" && state.selectedGenre ? `
+            <button class="circle-btn liquid-glass liquid-glass-interactive" onclick="state.selectedGenre=null;renderSearch()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>` : `<div style="width:40px"></div>`}
+          <div style="font-size:19px;font-weight:700">${esc(state.selectedGenre || state.searchFilter)}</div>
+          <button class="circle-btn liquid-glass liquid-glass-interactive" style="width:auto;padding:0 14px;border-radius:999px" onclick="state.gridCols=state.gridCols===6?4:6;renderSearch()">
+            ${state.gridCols===6 ? "4× Grid" : "6× Grid"}
+          </button>
+        </div>
+
+        ${state.searchFilter==="By Genre" && !state.selectedGenre && !state.searchQuery.trim() ? `
+          <div class="genre-stack">
+            ${allGenres.map(g => `
+              <div class="genre-card" style="background:${GENRE_GRADS[g] || 'linear-gradient(90deg,#384D5C,#617557)'}" onclick="state.selectedGenre='${esc(g)}';renderSearch()">${esc(g)}</div>
+            `).join("")}
+          </div>
+        ` : `
+          <div style="text-align:center">
+            <div class="seg-pill">
+              <button class="${state.scopeFilter==='All'?'active':''}" onclick="state.scopeFilter='All';renderSearch()">All</button>
+              <button class="${state.scopeFilter==='Local'?'active':''}" onclick="state.scopeFilter='Local';renderSearch()">Local</button>
+            </div>
+          </div>
+          <div class="poster-grid" style="grid-template-columns:repeat(${state.gridCols}, minmax(0,1fr))">
+            ${list.length ? list.map(e => entryCardHTML(e, true)).join("") : `<div style="grid-column:1/-1;text-align:center;color:var(--fg2);padding:60px">No matching titles</div>`}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+  const inp = document.getElementById("search-input");
+  if (inp && document.activeElement !== inp && state.searchQuery) {
+    inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+}
+
+// 3. FILES & SOURCES VIEW
+function renderFiles() {
+  const el = document.getElementById("tab-files");
+  const localSrc = state.sources[0];
+  const remoteSrcs = state.sources.slice(1);
+  const activeSource = state.sources.find(s => s.id === state.filesMode);
+
+  el.innerHTML = `
+    <div class="files-wrap">
+      <div class="files-sidebar liquid-glass">
+        <div class="files-sb-head">
+          <h2>Files</h2>
+          <button class="icon-btn" style="color:var(--orange)" onclick="rescanPulse()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+        </div>
+        ${localSrc ? `
+          <button class="sb-row ${state.filesMode===localSrc.id?'selected':''}" onclick="state.filesMode='${localSrc.id}';renderFiles()">
+            <span class="proto-badge" style="background:${localSrc.color}">${localSrc.type}</span>
+            <span>${esc(localSrc.name)}</span>
+            <span style="margin-left:auto;color:var(--fg2);font-size:13px">${state.items.filter(i=>i.sourceId===localSrc.id).length}</span>
+          </button>` : ""}
+        <div style="height:1px;background:var(--hairline)"></div>
+        <button class="sb-row" style="color:var(--fg2);font-size:13px;font-weight:600" onclick="state.sharesExpanded=!state.sharesExpanded;renderFiles()">
+          <span>Saved Shares</span>
+          <span style="margin-left:auto">${state.sharesExpanded?"▾":"▸"}</span>
+        </button>
+        ${state.sharesExpanded ? `
+          <button class="sb-row ${state.filesMode==='addShare'?'selected':''}" onclick="state.filesMode='addShare';renderFiles()">
+            <span style="width:26px;text-align:center;color:var(--orange);font-size:20px;font-weight:700">+</span>
+            <span>Add...</span>
+          </button>
+          <div style="overflow-y:auto">
+            ${remoteSrcs.map(s => `
+              <div class="sb-row ${state.filesMode===s.id?'selected':''}" onclick="state.filesMode='${s.id}';renderFiles()">
+                <span class="proto-badge" style="background:${s.color}">${s.type}</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.name)}</span>
+                <span style="margin-left:auto;color:var(--fg3);font-size:12px" onclick="event.stopPropagation();removeSource('${s.id}')">✕</span>
+              </div>`).join("")}
+          </div>` : ""}
+        <div class="storage-box">
+          <div style="font-size:12px;color:var(--fg2);margin-bottom:6px">193.20 GB available</div>
+          <div class="progress-track" style="margin:0;height:4px"><div class="progress-fill" style="width:36%"></div></div>
+        </div>
+      </div>
+
+      <div class="files-right">
+        ${state.filesMode === "addShare" || !activeSource ? `
+          <h2 style="text-align:center;margin:10px 0 22px;font-size:20px">Add Share</h2>
+          <div class="inset-label">Local Storage</div>
+          <div class="inset-card">
+            <button class="inset-row" onclick="pickLocalVideo()">
+              <span class="proto-badge" style="background:#7347EB">FILES</span>
+              <div><div style="font-size:16px;font-weight:500">Add Files Folder / Video</div><div style="font-size:12px;color:var(--fg2)">Test playback directly with a video file from your iPad</div></div>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>
+            <button class="inset-row" onclick="pickLocalVideo()">
+              <span class="proto-badge" style="background:var(--orange)">PLAY</span>
+              <div><div style="font-size:16px;font-weight:500">Open Single Video</div><div style="font-size:12px;color:var(--fg2)">Play MKV, MP4, HEVC, MOV directly in the player</div></div>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>
+          </div>
+          <div class="inset-label">Media Servers & Network</div>
+          <div class="inset-card">
+            <button class="inset-row" onclick="openAddModal('WebDAV')">
+              <span class="proto-badge" style="background:#248FF0">DAV</span>
+              <div><div style="font-size:16px;font-weight:500">Add WebDAV</div><div style="font-size:12px;color:var(--fg2)">Browse and stream directly from any WebDAV server</div></div>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>
+            <button class="inset-row" onclick="openAddModal('Jellyfin')">
+              <span class="proto-badge" style="background:#7A40D9">JF</span>
+              <div><div style="font-size:16px;font-weight:500">Add Jellyfin</div><div style="font-size:12px;color:var(--fg2)">Connect to your Jellyfin server with posters & resume</div></div>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>
+            <button class="inset-row" onclick="openAddModal('Stream URL')">
+              <span class="proto-badge" style="background:#29AD5C">URL</span>
+              <div><div style="font-size:16px;font-weight:500">Add Direct Stream URL</div><div style="font-size:12px;color:var(--fg2)">Paste HTTP / HTTPS / HLS / direct video link</div></div>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>
+          </div>
+        ` : `
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 18px">
+            <h2 style="margin:0;font-size:20px">${esc(activeSource.name)}</h2>
+            <button class="cta-btn liquid-glass liquid-glass-interactive" style="padding:7px 14px;font-size:13px;color:var(--orange)" onclick="rescanPulse()">Rescan</button>
+          </div>
+          <div class="inset-card">
+            ${state.items.filter(i=>i.sourceId===activeSource.id).map(it => `
+              <div class="inset-row" onclick="openDetail('${it.id}')">
+                <img src="${esc(it.still || it.backdrop || it.art)}" style="width:72px;height:42px;object-fit:cover;border-radius:6px;flex-shrink:0">
+                <div style="min-width:0;flex:1">
+                  <div style="font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(state.settings.showFilenames ? it.originalFilename : it.title)}</div>
+                  <div style="font-size:12px;color:var(--fg2)">${esc(subtitleLine(it))} · ${esc(it.size)}</div>
+                </div>
+                <button class="icon-btn" style="color:var(--orange)" onclick="event.stopPropagation();playMedia('${it.id}')">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" fill="rgba(255,128,0,0.18)"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                </button>
+              </div>`).join("") || `<div style="padding:36px;text-align:center;color:var(--fg2)">No files in this source</div>`}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+// 4. SETTINGS VIEW (Including Dedicated Subtitles Tab!)
+const SET_CATS = ["General","Playback","Subtitles","Metadata & Artwork","Library & Cache","About"];
+function renderSettings() {
+  const el = document.getElementById("tab-settings");
+  const s = state.settings;
+  const toggleBtn = (key) => `<button class="toggle ${s[key]?'on':''}" onclick="state.settings['${key}']=!state.settings['${key}'];renderAll()"></button>`;
+
+  let rightHTML = "";
+  if (state.settingsCategory === "General") {
+    rightHTML = `
+      <div class="inset-card">
+        <div class="setting-row"><span>Show Filenames</span>${toggleBtn('showFilenames')}</div>
+        <div class="setting-row"><span>Watched Indicators</span>${toggleBtn('showWatchedIndicators')}</div>
+        <div class="setting-row">
+          <span>Sort Order</span>
+          <select style="background:none;border:none;color:var(--orange);font-size:16px" onchange="state.sortOrder=this.value;renderAll()">
+            ${["Title","Date Added","Release Year"].map(o => `<option value="${o}" ${state.sortOrder===o?'selected':''}>${o}</option>`).join("")}
+          </select>
+        </div>
+      </div>`;
+  } else if (state.settingsCategory === "Playback") {
+    rightHTML = `
+      <div class="inset-card">
+        <div class="setting-row"><span>Auto-Resume Playback</span>${toggleBtn('autoResume')}</div>
+        <div class="setting-row"><span>VideoToolbox Hardware Decode</span>${toggleBtn('hardwareDecoding')}</div>
+        <div class="setting-row">
+          <span>Seek Interval</span>
+          <select style="background:none;border:none;color:var(--orange);font-size:16px" onchange="state.settings.seekInterval=Number(this.value);renderSettings()">
+            ${[10,15,30].map(v => `<option value="${v}" ${s.seekInterval===v?'selected':''}>${v}s</option>`).join("")}
+          </select>
+        </div>
+      </div>`;
+  } else if (state.settingsCategory === "Subtitles") {
+    rightHTML = `
+      <div class="sub-preview-box">
+        <div id="sub-live-preview" class="sub-preview-text" style="${subtitleCSS(18)}">زیرنویس فارسی نمونه · Sample Subtitle</div>
+      </div>
+      <div class="inset-card" style="margin-bottom:16px">
+        <div class="setting-row">
+          <span>Font</span>
+          <select style="background:none;border:none;color:var(--orange);font-size:16px" onchange="state.settings.subtitleFont=this.value;renderSettings()">
+            ${SUB_FONTS.map(f => `<option value="${f}" ${s.subtitleFont===f?'selected':''}>${f}</option>`).join("")}
+          </select>
+        </div>
+        <div class="setting-slider-row">
+          <div style="display:flex;justify-content:space-between"><span>Size</span><span id="lbl-sub-scale" style="color:var(--orange);font-weight:600">${s.subtitleScale.toFixed(1)}×</span></div>
+          <input type="range" min="0.5" max="2.5" step="0.1" value="${s.subtitleScale}" oninput="state.settings.subtitleScale=Number(this.value);updateSubPreview()">
+        </div>
+        <div class="setting-row">
+          <span>Color</span>
+          <div style="display:flex;gap:12px">
+            ${SUB_COLORS.map(c => `<div class="swatch-dot ${s.subtitleColorHex===c.hex?'active':''}" style="background:${c.hex}" onclick="state.settings.subtitleColorHex='${c.hex}';renderSettings()"></div>`).join("")}
+          </div>
+        </div>
+        <div class="setting-slider-row">
+          <div style="display:flex;justify-content:space-between"><span>Outline Thickness</span><span id="lbl-sub-border" style="color:var(--orange);font-weight:600">${s.subtitleBorderSize.toFixed(1)} px</span></div>
+          <input type="range" min="0" max="5" step="0.5" value="${s.subtitleBorderSize}" oninput="state.settings.subtitleBorderSize=Number(this.value);updateSubPreview()">
+        </div>
+        <div class="setting-slider-row">
+          <div style="display:flex;justify-content:space-between"><span>Drop Shadow</span><span id="lbl-sub-shadow" style="color:var(--orange);font-weight:600">${s.subtitleShadowOffset.toFixed(1)} px</span></div>
+          <input type="range" min="0" max="5" step="0.5" value="${s.subtitleShadowOffset}" oninput="state.settings.subtitleShadowOffset=Number(this.value);updateSubPreview()">
+        </div>
+        <div class="setting-slider-row">
+          <div style="display:flex;justify-content:space-between"><span>Vertical Position</span><span id="lbl-sub-pos" style="color:var(--orange);font-weight:600">${s.subtitlePosition}%</span></div>
+          <input type="range" min="50" max="100" step="1" value="${s.subtitlePosition}" oninput="state.settings.subtitlePosition=Number(this.value);updateSubPreview()">
+        </div>
+        <div class="setting-row">
+          <span>Preferred Languages</span>
+          <input style="background:none;border:none;color:var(--orange);text-align:right;font-size:16px;width:120px" value="${esc(s.preferredLang)}" onchange="state.settings.preferredLang=this.value">
+        </div>
+      </div>
+      <div class="inset-card">
+        <button class="setting-row" style="width:100%;background:none;border:none;color:var(--orange);cursor:pointer;text-align:left" onclick="resetSubDefaults()">
+          <span>Reset Subtitle Style to Defaults</span>
+        </button>
+      </div>`;
+  } else if (state.settingsCategory === "Metadata & Artwork") {
+    rightHTML = `
+      <div class="inset-card">
+        <div class="setting-row"><span>Fetch Online Artwork & Plots</span>${toggleBtn('fetchOnlineMetadata')}</div>
+        <div class="setting-row">
+          <span>TMDB API Key (Optional)</span>
+          <input placeholder="Leave blank for built-in" style="background:none;border:none;color:var(--orange);text-align:right;font-size:15px;width:220px" value="${esc(s.tmdbApiKey)}">
+        </div>
+      </div>`;
+  } else if (state.settingsCategory === "Library & Cache") {
+    rightHTML = `
+      <div class="inset-card" style="margin-bottom:16px">
+        <div class="setting-row"><span>Indexed Items</span><span style="color:var(--orange)">${state.items.length}</span></div>
+        <div class="setting-row"><span>Artwork Cache</span><span style="color:var(--orange)">4.6 MB</span></div>
+      </div>
+      <div class="inset-card">
+        <button class="setting-row" style="width:100%;background:none;border:none;color:var(--orange);cursor:pointer;text-align:left" onclick="toggleDemoLibrary()">
+          <span>${state.items.length ? "Remove Demo Preview Titles (Inspect Empty State)" : "Load Demo Preview Titles"}</span>
+        </button>
+      </div>`;
+  } else {
+    rightHTML = `
+      <div class="inset-card">
+        <div class="setting-row"><span>App</span><span style="color:var(--fg2)">InfuseiPad</span></div>
+        <div class="setting-row"><span>Version</span><span style="color:var(--fg2)">0.3.0 (Liquid Glass Mirror)</span></div>
+        <div class="setting-row"><span>UI Material</span><span style="color:var(--fg2)">Apple Liquid Glass (iOS 26+ Native)</span></div>
+        <div class="setting-row"><span>Video Engine</span><span style="color:var(--fg2)">libmpv + Metal (MoltenVK gpu-next)</span></div>
+      </div>`;
+  }
+
+  el.innerHTML = `
+    <div class="split-view">
+      <div class="sidebar-col" style="width:280px">
+        <h1 style="margin:18px 18px 14px;font-size:30px">Settings</h1>
+        <div class="pro-banner">
+          <div style="font-size:16px;font-weight:800">INFUSEiPAD<span class="pro-pill">PRO</span></div>
+          <div style="font-size:12px;opacity:0.86;margin-top:6px">Liquid Glass · libmpv · HDR · MKV/ASS</div>
+        </div>
+        <div style="padding:6px 12px;overflow-y:auto">
+          ${SET_CATS.map(c => `
+            <button class="set-cat-row ${state.settingsCategory===c?'active':''}" onclick="state.settingsCategory='${c}';renderSettings()">
+              <span style="color:var(--orange)">●</span>
+              <span>${c}</span>
+              <span style="margin-left:auto;color:var(--fg3)">›</span>
+            </button>`).join("")}
+        </div>
+      </div>
+      <div class="split-divider"></div>
+      <div class="main-col" style="overflow-y:auto;padding:18px 36px 110px">
+        <h2 style="text-align:center;margin:0 0 20px;font-size:20px">${state.settingsCategory}</h2>
+        ${rightHTML}
+      </div>
+    </div>
+  `;
+}
+
+function updateSubPreview() {
+  const el = document.getElementById("sub-live-preview");
+  if (el) el.style.cssText = subtitleCSS(18);
+  const s = state.settings;
+  const sc = document.getElementById("lbl-sub-scale"); if (sc) sc.textContent = s.subtitleScale.toFixed(1) + "×";
+  const bd = document.getElementById("lbl-sub-border"); if (bd) bd.textContent = s.subtitleBorderSize.toFixed(1) + " px";
+  const sh = document.getElementById("lbl-sub-shadow"); if (sh) sh.textContent = s.subtitleShadowOffset.toFixed(1) + " px";
+  const po = document.getElementById("lbl-sub-pos"); if (po) po.textContent = s.subtitlePosition + "%";
+}
+function resetSubDefaults() {
+  Object.assign(state.settings, { subtitleScale:1.0, subtitleFont:"Geeza Pro", subtitleColorHex:"#FFFFFF", subtitleShadowOffset:1.5, subtitleBorderSize:2.0, subtitlePosition:90 });
+  renderSettings();
+}
+
+// 5. DETAIL OVERLAY (Separate Widescreen Backdrops + Distinct Per-Episode Stills!)
+function renderDetail() {
+  const el = document.getElementById("detail-overlay");
+  if (!state.detailItemId) { el.classList.add("hidden"); return; }
+  const it = state.items.find(x => x.id === state.detailItemId);
+  if (!it) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+
+  const pct = it.duration ? Math.min(100, (it.watchedSeconds / it.duration) * 100) : 100;
+  const isInProg = it.watchedSeconds > 15 && !it.isWatched;
+  const playTxt = isInProg ? `Resume ${fmtHMS(it.watchedSeconds)}` : "Play";
+  const relatedEps = it.mediaType === "episode"
+    ? state.items.filter(x => x.mediaType === "episode" && (x.seriesTitle||x.title).toLowerCase() === (it.seriesTitle||it.title).toLowerCase())
+        .sort((a,b) => ((a.season||0)-(b.season||0)) || ((a.episode||0)-(b.episode||0)))
+    : [];
+
+  el.innerHTML = `
+    <div class="detail-top-btns">
+      <button class="liquid-glass liquid-glass-interactive" onclick="closeDetail()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <button class="liquid-glass liquid-glass-interactive" onclick="toggleItemFlag('${it.id}','isWatched')">•••</button>
+    </div>
+
+    <div class="hero-wrap">
+      <img class="backdrop" src="${esc(it.backdrop || it.still || it.art)}" alt="${esc(it.title)}">
+      <div class="hero-scrim"></div>
+      <div class="hero-cols">
+        <div class="detail-left">
+          <div class="detail-wordmark">${esc((it.seriesTitle || it.title).toUpperCase())}</div>
+          <button class="resume-pill" onclick="playMedia('${it.id}')">
+            <span class="resume-fill" style="width:${isInProg ? pct : 100}%"></span>
+            <span class="resume-label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="#18181A"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              ${playTxt}
+            </span>
+          </button>
+          <div class="action-strip">
+            <button class="act-circle liquid-glass liquid-glass-interactive ${it.isWatched?'active':''}" title="Watched" onclick="toggleItemFlag('${it.id}','isWatched')">👁</button>
+            <button class="act-circle liquid-glass liquid-glass-interactive ${it.isBookmarked?'active':''}" title="Bookmark" onclick="toggleItemFlag('${it.id}','isBookmarked')">🔖</button>
+            <button class="act-circle liquid-glass liquid-glass-interactive ${it.isFavorite?'active':''}" title="Favorite" onclick="toggleItemFlag('${it.id}','isFavorite')">★</button>
+            <button class="act-circle liquid-glass liquid-glass-interactive" title="Refresh" onclick="rescanPulse()">↻</button>
+            <button class="act-circle liquid-glass liquid-glass-interactive" title="Play" onclick="playMedia('${it.id}')">▶</button>
+          </div>
+        </div>
+        <div class="detail-right">
+          <div style="font-size:21px;font-weight:700">${esc(it.mediaType==='episode' ? subtitleLine(it) : it.title)}</div>
+          <div style="margin-top:8px;font-size:14.5px;color:rgba(255,255,255,0.85);line-height:1.45">
+            ${state.expandOverview ? esc(it.overview) : esc((it.overview||"").slice(0,155) + ((it.overview||"").length>155?"...":""))}
+            <button style="background:none;border:none;color:var(--fg2);font-weight:700;font-size:12px;cursor:pointer" onclick="state.expandOverview=!state.expandOverview;renderDetail()">${state.expandOverview?"LESS":"MORE"}</button>
+          </div>
+          <div class="meta-line">
+            ${it.duration ? `<span>${Math.round(it.duration/60)} min</span>` : ""}
+            ${it.year ? `<span>${it.year}</span>` : ""}
+            ${it.contentRating ? `<span class="meta-box">${esc(it.contentRating)}</span>` : ""}
+            ${it.resolution ? `<span class="meta-box">${esc(it.resolution)}</span>` : ""}
+            <span>${esc((it.genres||[]).join(", "))}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:14px;margin-top:10px">
+            ${it.rating ? `<span style="display:inline-flex;align-items:center;gap:6px"><span style="background:#00E5FF;color:#000;font-size:10px;font-weight:800;padding:3px 6px;border-radius:4px">RATING</span><b>${it.rating}</b></span>` : ""}
+            ${it.codec ? `<span style="background:rgba(255,128,0,0.16);color:var(--orange);font-size:12px;font-weight:600;padding:3px 8px;border-radius:5px">${esc(it.codec)}</span>` : ""}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="padding:18px 32px 60px">
+      ${relatedEps.length ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+          <div style="display:flex;gap:10px;align-items:center">
+            <span style="background:#fff;color:#000;padding:8px 16px;border-radius:999px;font-size:15px;font-weight:700">Season ${it.season || 1}</span>
+          </div>
+          <span style="color:var(--fg2);font-size:13px">${relatedEps.length} Episodes</span>
+        </div>
+        <div class="hscroll" style="padding:0 0 24px">
+          ${relatedEps.map(ep => {
+            const epPct = ep.duration ? Math.min(100, (ep.watchedSeconds/ep.duration)*100) : 0;
+            const active = ep.id === it.id;
+            return `
+              <div style="flex:0 0 240px;cursor:pointer" onclick="state.detailItemId='${ep.id}';playMedia('${ep.id}')">
+                <div style="position:relative;width:240px;height:135px;border-radius:12px;overflow:hidden;border:${active?'2px solid var(--orange)':'0.6px solid rgba(255,255,255,0.12)'}">
+                  <img src="${esc(ep.still || ep.backdrop || ep.art)}" style="width:100%;height:100%;object-fit:cover;display:block">
+                  ${epPct > 0 ? `<div style="position:absolute;left:8px;right:8px;bottom:6px;height:3px;background:rgba(255,255,255,0.22);border-radius:99px"><div style="height:100%;width:${epPct}%;background:var(--orange);border-radius:99px"></div></div>` : ''}
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-top:7px">
+                  <span style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(subtitleLine(ep))}</span>
+                  ${ep.isWatched ? '<span style="color:var(--orange);font-size:13px">✓</span>' : ''}
+                </div>
+              </div>`;
+          }).join("")}
+        </div>
+      ` : ""}
+      <div style="font-size:18px;font-weight:700;margin-bottom:12px">File Details</div>
+      <div class="inset-card">
+        <div class="setting-row"><span style="color:var(--fg2)">Filename</span><span>${esc(it.originalFilename)}</span></div>
+        <div class="setting-row"><span style="color:var(--fg2)">Size</span><span>${esc(it.size)}</span></div>
+        <div class="setting-row"><span style="color:var(--fg2)">Format</span><span>${esc((it.resolution||"") + " " + (it.codec||""))}</span></div>
+      </div>
+    </div>
+  `;
+}
+
+// 6. VIDEO PLAYER (Liquid Glass + Live Subtitles)
+const videoEl = document.getElementById("player-video");
+let hudVisible = true, hudTimer = null;
+
+function playMedia(id) {
+  const it = state.items.find(x => x.id === id);
+  if (!it) return;
+  state.playingItemId = id;
+  state.playerPopover = null;
+  document.getElementById("player-overlay").classList.remove("hidden");
+  document.getElementById("floating-tabbar").classList.add("hidden");
+  videoEl.src = it.url || SAMPLE_VIDEO;
+  videoEl.playbackRate = state.playbackSpeed;
+  videoEl.play().catch(()=>{});
+  hudVisible = true;
+  renderPlayerHUD();
+  resetHudTimer();
+}
+
+function exitPlayer() {
+  const it = state.items.find(x => x.id === state.playingItemId);
+  if (it && videoEl.currentTime > 2) it.watchedSeconds = Math.floor(videoEl.currentTime);
+  videoEl.pause();
+  videoEl.removeAttribute("src");
+  state.playingItemId = null;
+  state.playerPopover = null;
+  document.getElementById("player-overlay").classList.add("hidden");
+  renderAll();
+}
+
+function resetHudTimer() {
+  clearTimeout(hudTimer);
+  if (!videoEl.paused && !state.playerPopover) {
+    hudTimer = setTimeout(() => { hudVisible = false; renderPlayerHUD(); }, 4000);
+  }
+}
+
+videoEl.addEventListener("timeupdate", () => { if (hudVisible && state.playingItemId) renderPlayerHUD(); });
+videoEl.addEventListener("play", renderPlayerHUD);
+videoEl.addEventListener("pause", renderPlayerHUD);
+
+document.getElementById("player-overlay").addEventListener("click", (e) => {
+  if (e.target.closest(".hud-topbar, .hud-bottom-glass, .popover-card")) return;
+  if (state.playerPopover) { state.playerPopover = null; renderPlayerHUD(); return; }
+  hudVisible = !hudVisible;
+  renderPlayerHUD();
+  if (hudVisible) resetHudTimer();
+});
+
+function renderPlayerHUD() {
+  const hud = document.getElementById("player-hud");
+  const subEl = document.getElementById("player-sub-text");
+  const it = state.items.find(x => x.id === state.playingItemId);
+  if (!it) return;
+  hud.classList.toggle("hidden-hud", !hudVisible);
+
+  if (state.selectedSub === 0) {
+    subEl.textContent = "";
+  } else {
+    subEl.style.cssText = subtitleCSS(22);
+    subEl.textContent = state.selectedSub === 1 ? "زیرنویس فعال با استایل Liquid Glass و تنظیمات دلخواه" : "Active subtitle rendered with custom font & outline";
+  }
+
+  const dur = videoEl.duration || it.duration || 60;
+  const cur = videoEl.currentTime || 0;
+  const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
+
+  let popHTML = "";
+  if (state.playerPopover === "audio") {
+    popHTML = `<div class="popover-card liquid-glass">
+      <div class="pop-label">AUDIO TRACKS</div>
+      ${state.audioTracks.map((t,idx)=>`<button class="pop-row ${state.selectedAudio===idx?'selected':''}" onclick="state.selectedAudio=${idx};renderPlayerHUD()"><span>${esc(t)}</span>${state.selectedAudio===idx?'<span style="color:var(--orange)">✓</span>':''}</button>`).join("")}
+    </div>`;
+  } else if (state.playerPopover === "subs") {
+    popHTML = `<div class="popover-card liquid-glass">
+      <div class="pop-label">SUBTITLES</div>
+      ${state.subTracks.map((t,idx)=>`<button class="pop-row ${state.selectedSub===idx?'selected':''}" onclick="state.selectedSub=${idx};renderPlayerHUD()"><span>${esc(t)}</span>${state.selectedSub===idx?'<span style="color:var(--orange)">✓</span>':''}</button>`).join("")}
+      <div style="height:1px;background:rgba(255,255,255,0.16);margin:6px 10px"></div>
+      <div style="padding:4px 14px;display:flex;align-items:center;justify-content:space-between;font-size:13px">
+        <span>Size</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="hud-pill" style="padding:3px 10px" onclick="state.settings.subtitleScale=Math.max(0.5,+(state.settings.subtitleScale-0.1).toFixed(1));renderPlayerHUD()">-</button>
+          <b style="color:var(--orange)">${state.settings.subtitleScale.toFixed(1)}×</b>
+          <button class="hud-pill" style="padding:3px 10px" onclick="state.settings.subtitleScale=Math.min(2.5,+(state.settings.subtitleScale+0.1).toFixed(1));renderPlayerHUD()">+</button>
+        </div>
+      </div>
+      <div style="padding:4px 14px;display:flex;align-items:center;justify-content:space-between;font-size:13px">
+        <span>Position</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="hud-pill" style="padding:3px 10px" onclick="state.settings.subtitlePosition=Math.max(50,state.settings.subtitlePosition-3);renderPlayerHUD()">↑</button>
+          <b style="color:var(--orange)">${state.settings.subtitlePosition}%</b>
+          <button class="hud-pill" style="padding:3px 10px" onclick="state.settings.subtitlePosition=Math.min(100,state.settings.subtitlePosition+3);renderPlayerHUD()">↓</button>
+        </div>
+      </div>
+      <div style="height:1px;background:rgba(255,255,255,0.16);margin:6px 10px"></div>
+      <button class="pop-row" onclick="document.getElementById('local-sub-input').click()"><span>+ Load External Subtitle (.srt / .vtt)</span></button>
+    </div>`;
+  } else if (state.playerPopover === "info") {
+    popHTML = `<div class="popover-card liquid-glass">
+      <div class="pop-label">MEDIA INFO</div>
+      <div style="padding:4px 14px 10px;font-size:13px;line-height:1.5">
+        <div><b>${esc(it.originalFilename)}</b></div>
+        <div style="color:rgba(255,255,255,0.75)">${esc(it.size)} · ${esc(it.resolution||"")} ${esc(it.codec||"")}</div>
+        <div style="color:var(--orange);margin-top:4px">Engine: libmpv + MoltenVK Metal</div>
+      </div>
+    </div>`;
+  }
+
+  hud.innerHTML = `
+    <div class="hud-top-scrim"></div>
+    <div class="hud-bot-scrim"></div>
+    <div class="hud-topbar">
+      <button class="circle-btn liquid-glass liquid-glass-interactive" style="width:44px;height:44px" onclick="exitPlayer()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <div style="display:flex;gap:10px">
+        <button class="hud-pill liquid-glass liquid-glass-interactive" onclick="cycleSpeed()">${state.playbackSpeed}×</button>
+        <button class="hud-pill liquid-glass liquid-glass-interactive" onclick="cycleAspect()">${state.aspectMode}</button>
+      </div>
+    </div>
+
+    ${popHTML}
+
+    <div class="hud-bottom-glass liquid-glass">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+        <div>
+          <div style="font-size:20px;font-weight:700">${esc(it.seriesTitle || it.title)}</div>
+          <div style="font-size:13px;color:rgba(255,255,255,0.76)">${esc(subtitleLine(it))}</div>
+        </div>
+        <div style="display:flex;gap:12px">
+          <button class="circle-btn liquid-glass liquid-glass-interactive" style="color:${state.playerPopover==='subs'?'var(--orange)':'#fff'}" onclick="togglePop('subs')">CC</button>
+          <button class="circle-btn liquid-glass liquid-glass-interactive" style="color:${state.playerPopover==='audio'?'var(--orange)':'#fff'}" onclick="togglePop('audio')">ılı</button>
+          <button class="circle-btn liquid-glass liquid-glass-interactive" style="color:${state.playerPopover==='info'?'var(--orange)':'#fff'}" onclick="togglePop('info')">ⓘ</button>
+        </div>
+      </div>
+
+      <div class="seek-wrap" onclick="seekClick(event, this)">
+        <div class="seek-track">
+          <div class="seek-fill" style="width:${pct}%"></div>
+          <div class="seek-tick" style="left:${pct}%"></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:12.5px;color:rgba(255,255,255,0.85);margin-bottom:10px;font-variant-numeric:tabular-nums">
+        <span>${fmtTime(cur)}</span>
+        <span>-${fmtTime(Math.max(0, dur - cur))}</span>
+      </div>
+
+      <div style="display:flex;justify-content:center;align-items:center;gap:34px">
+        <button class="icon-btn" style="font-size:16px;font-weight:700" onclick="seekBy(-state.settings.seekInterval)">↺ ${state.settings.seekInterval}</button>
+        <button class="icon-btn" style="font-size:28px" onclick="togglePlayPause()">${videoEl.paused ? "▶" : "❚❚"}</button>
+        <button class="icon-btn" style="font-size:16px;font-weight:700" onclick="seekBy(state.settings.seekInterval)">${state.settings.seekInterval} ↻</button>
+      </div>
+    </div>
+  `;
+}
+
+// INTERACTION HELPERS
+function toggleSortMenu() { state.showSortMenu = !state.showSortMenu; renderHome(); }
+function setSort(opt) { state.sortOrder = opt; state.showSortMenu = false; renderHome(); }
+function rescanPulse() { flashGesture("↻", "Library Synced"); }
+function goFiles() { state.tab = "files"; renderAll(); }
+function selectSearchCat(c) { state.searchFilter = c; state.selectedGenre = null; renderSearch(); }
+function onSearchInput(v) { state.searchQuery = v; renderSearch(); }
+function openDetail(id) { state.detailItemId = id; state.expandOverview = false; renderAll(); }
+function closeDetail() { state.detailItemId = null; renderAll(); }
+function toggleItemFlag(id, key) {
+  const it = state.items.find(x => x.id === id);
+  if (!it) return;
+  it[key] = !it[key];
+  if (key === "isWatched") it.watchedSeconds = it.isWatched ? it.duration : 0;
+  renderAll();
+}
+function toggleDemoLibrary() {
+  if (state.items.length) state.items = [];
+  else state.items = [...demoBackup];
+  renderAll();
+}
+function loadDemo() { state.items = [...demoBackup]; renderAll(); }
+function removeSource(id) { state.sources = state.sources.filter(s => s.id !== id); if (state.filesMode === id) state.filesMode = "addShare"; renderFiles(); }
+
+function togglePop(p) { state.playerPopover = state.playerPopover === p ? null : p; renderPlayerHUD(); resetHudTimer(); }
+function togglePlayPause() { videoEl.paused ? videoEl.play() : videoEl.pause(); resetHudTimer(); }
+function seekBy(d) { videoEl.currentTime = Math.max(0, Math.min(videoEl.duration || 60, videoEl.currentTime + d)); flashGesture(d>0?"↻":"↺", (d>0?"+":"")+d+"s"); resetHudTimer(); }
+function seekClick(e, el) {
+  const rect = el.getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  if (videoEl.duration) videoEl.currentTime = pct * videoEl.duration;
+  renderPlayerHUD(); resetHudTimer();
+}
+function cycleSpeed() {
+  const rates = [0.75, 1.0, 1.25, 1.5, 2.0];
+  state.playbackSpeed = rates[(rates.indexOf(state.playbackSpeed)+1) % rates.length];
+  videoEl.playbackRate = state.playbackSpeed;
+  renderPlayerHUD();
+}
+function cycleAspect() {
+  const modes = ["Fit","Fill","16:9"];
+  state.aspectMode = modes[(modes.indexOf(state.aspectMode)+1) % modes.length];
+  videoEl.style.objectFit = state.aspectMode === "Fill" ? "cover" : "contain";
+  renderPlayerHUD();
+}
+function flashGesture(icon, text) {
+  const g = document.getElementById("player-gesture");
+  if (!g) return;
+  g.innerHTML = `<span style="color:var(--orange)">${icon}</span><span>${esc(text)}</span>`;
+  g.classList.remove("hidden");
+  clearTimeout(g._t);
+  g._t = setTimeout(() => g.classList.add("hidden"), 900);
+}
+
+function pickLocalVideo() { document.getElementById("local-video-input").click(); }
+document.getElementById("local-video-input").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const objUrl = URL.createObjectURL(file);
+  const newItem = {
+    id: "local-" + Date.now(), sourceId: "src-ipad",
+    title: file.name.replace(/\.[^.]+$/, "").replace(/[._]/g, " "),
+    originalFilename: file.name, mediaType: "movie", year: new Date().getFullYear(),
+    overview: "Local video file loaded from your iPad.", genres: ["Local"],
+    duration: 0, watchedSeconds: 0, isWatched: false, isFavorite: false, isBookmarked: false,
+    resolution: "HD", codec: "Local", art: "art/inception.jpg", backdrop: "art/inception_bg.jpg",
+    size: (file.size / (1024*1024)).toFixed(1) + " MB", url: objUrl, isDemo: false
+  };
+  state.items.unshift(newItem);
+  renderAll();
+  playMedia(newItem.id);
+});
+document.getElementById("local-sub-input").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  state.subTracks.push(file.name);
+  state.selectedSub = state.subTracks.length - 1;
+  renderPlayerHUD();
+});
+
+function openAddModal(kind) {
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)this.remove()">
+      <div class="modal-box">
+        <h3 style="margin:0 0 14px">Add ${kind}</h3>
+        <input id="m-name" placeholder="Name" value="${kind} Share">
+        <input id="m-url" placeholder="URL (https:// or http://)" value="https://">
+        ${kind!=='Stream URL' ? '<input id="m-user" placeholder="Username"><input id="m-pass" type="password" placeholder="Password">' : ''}
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px">
+          <button class="cta-btn cta-dark" style="padding:9px 18px" onclick="document.getElementById('modal-root').innerHTML=''">Cancel</button>
+          <button class="cta-btn cta-orange" style="padding:9px 18px" onclick="saveNewSource('${kind}')">Connect</button>
+        </div>
+      </div>
+    </div>`;
+}
+function saveNewSource(kind) {
+  const name = document.getElementById("m-name").value.trim() || kind;
+  const badge = kind === "WebDAV" ? "DAV" : (kind === "Jellyfin" ? "JF" : "URL");
+  const color = kind === "WebDAV" ? "#248FF0" : (kind === "Jellyfin" ? "#7A40D9" : "#29AD5C");
+  state.sources.push({ id: "src-" + Date.now(), name, type: badge, color });
+  document.getElementById("modal-root").innerHTML = "";
+  renderFiles();
+}
+
+renderAll();
+</script>
+</body>
+</html>

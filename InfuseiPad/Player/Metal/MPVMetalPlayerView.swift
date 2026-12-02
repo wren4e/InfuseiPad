@@ -18,6 +18,10 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         mpv.initialSubtitlePosition = coordinator.initialSubtitlePosition
         mpv.preferredLanguages = coordinator.preferredLanguages
         mpv.hardwareDecoding = coordinator.hardwareDecoding
+        mpv.onStatus = { [weak coordinator = self.coordinator] text, isError in
+            coordinator?.statusText = text
+            coordinator?.hasError = isError
+        }
 
         context.coordinator.player = mpv
         return mpv
@@ -69,8 +73,12 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         @Published var speed: Double = 1.0
         @Published var audioTracks: [MPVTrackItem] = []
         @Published var subtitleTracks: [MPVTrackItem] = []
+        @Published var statusText: String = "Opening…"
+        @Published var hasError: Bool = false
 
         func play(_ url: URL) {
+            hasError = false
+            statusText = "Opening…"
             player?.loadFile(url)
         }
 

@@ -2,12 +2,21 @@ import Foundation
 import UIKit
 import Libmpv
 
+enum PlayerRenderPath: String {
+    case gpuNextVulkan = "gpu-next/moltenvk"
+    case gpuVulkan = "gpu/moltenvk"
+    case gpuNoHwdec = "gpu/moltenvk-sw"
+}
+
 final class MPVMetalViewController: UIViewController {
     var metalLayer = MetalLayer()
     var mpv: OpaquePointer?
     var playDelegate: MPVPlayerDelegate?
     lazy var queue = DispatchQueue(label: "mpv", qos: .userInitiated)
     private var isCleanedUp = false
+    private var pendingURL: URL?
+    private var pendingStartTime: Double = 0
+    private var didLoadPending = false
 
     var playUrl: URL?
     var initialStartTime: Double = 0
@@ -17,30 +26,47 @@ final class MPVMetalViewController: UIViewController {
     var initialSubtitleColorHex: String = "#FFFFFF"
     var initialSubtitleShadowOffset: Double = 1.5
     var initialSubtitleBorderSize: Double = 2.0
-    var initialSubtitlePosition: Int = 95
+    var initialSubtitlePosition: Int = 90
     var preferredLanguages: String = "fa,en"
     var hardwareDecoding: Bool = true
     var hdrAvailable: Bool = false
 
+    /// Reports human readable player state back to SwiftUI so failures are visible, not silent.
+    var onStatus: ((String, Bool) -> Void)?
+
+    private var activePath: PlayerRenderPath = .gpuNextVulkan
+    private var lastErrorMessage: String = ""
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        view.backgroundColor = .black
         metalLayer.frame = view.bounds
         metalLayer.contentsScale = UIScreen.main.nativeScale
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor
         view.layer.addSublayer(metalLayer)
 
-        setupMpv()
+        pendingURL = playUrl
+        pendingStartTime = initialStartTime
 
-        if let url = playUrl {
-            loadFile(url, startTime: initialStartTime)
-        }
+        setupMpv()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         metalLayer.frame = view.bounds
+        if metalLayer.bounds.width > 1 && metalLayer.bounds.height > 1 {
+            metalLayer.drawableSize = CGSize(
+                width: metalLayer.bounds.width * metalLayer.contentsScale,
+                height: metalLayer.bounds.height * metalLayer.contentsScale
+            )
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        loadPendingIfPossible()
     }
 
     deinit {
@@ -59,33 +85,71 @@ final class MPVMetalViewController: UIViewController {
         }
     }
 
-    func setupMpv() {
-        let handle = mpv_create()
-        guard let handle else {
-            print("failed creating mpv context")
+    // MARK: - Setup with automatic render-path fallback
+    private func setupMpv() {
+        let attempts: [(PlayerRenderPath, Bool)] = [
+            (.gpuNextVulkan, hardwareDecoding),
+            (.gpuVulkan, false),
+            (.gpuNoHwdec, false)
+        ]
+        var initialized = false
+        for (path, hwdec) in attempts {
+            if createContext(path: path, hwdecEnabled: hwdec) {
+                activePath = path
+                initialized = true
+                break
+            }
+        }
+        guard initialized else {
+            onStatus?("Video engine unavailable: \(lastErrorMessage)", true)
             return
         }
-        mpv = handle
+        onStatus?("Ready", false)
+    }
 
-#if DEBUG
+    private func applyRenderOptions(_ handle: OpaquePointer, path: PlayerRenderPath, hwdecEnabled: Bool) {
+        switch path {
+        case .gpuNextVulkan:
+            checkError(mpv_set_option_string(handle, "vo", "gpu-next"))
+            checkError(mpv_set_option_string(handle, "gpu-api", "vulkan"))
+            checkError(mpv_set_option_string(handle, "gpu-context", "moltenvk"))
+            checkError(mpv_set_option_string(handle, "hwdec", "videotoolbox"))
+        case .gpuVulkan:
+            checkError(mpv_set_option_string(handle, "vo", "gpu"))
+            checkError(mpv_set_option_string(handle, "gpu-api", "vulkan"))
+            checkError(mpv_set_option_string(handle, "gpu-context", "moltenvk"))
+            checkError(mpv_set_option_string(handle, "hwdec", "no"))
+        case .gpuNoHwdec:
+            checkError(mpv_set_option_string(handle, "vo", "gpu"))
+            checkError(mpv_set_option_string(handle, "hwdec", "no"))
+            checkError(mpv_set_option_string(handle, "gpu-api", "vulkan"))
+        }
+    }
+
+    private func createContext(path: PlayerRenderPath, hwdecEnabled: Bool) -> Bool {
+        let handle = mpv_create()
+        guard let handle else {
+            lastErrorMessage = "mpv_create failed"
+            return false
+        }
+
         checkError(mpv_request_log_messages(handle, "warn"))
-#else
-        checkError(mpv_request_log_messages(handle, "no"))
-#endif
-        var layerPtr = metalLayer
+
+        var layerPtr: UInt64 = UInt64(UInt(bitPattern: Unmanaged.passUnretained(metalLayer).toOpaque()))
         checkError(mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerPtr))
+
+        checkError(mpv_set_option_string(handle, "terminal", "no"))
+        checkError(mpv_set_option_string(handle, "config", "no"))
+        checkError(mpv_set_option_string(handle, "keep-open", "yes"))
+        checkError(mpv_set_option_string(handle, "idle", "yes"))
+        checkError(mpv_set_option_string(handle, "video-rotate", "no"))
         checkError(mpv_set_option_string(handle, "subs-match-os-language", "yes"))
         checkError(mpv_set_option_string(handle, "subs-fallback", "yes"))
+        checkError(mpv_set_option_string(handle, "sub-ass-override", "scale"))
         if !preferredLanguages.isEmpty {
             checkError(mpv_set_option_string(handle, "slang", preferredLanguages))
             checkError(mpv_set_option_string(handle, "alang", preferredLanguages))
         }
-        checkError(mpv_set_option_string(handle, "vo", "gpu-next"))
-        checkError(mpv_set_option_string(handle, "gpu-api", "vulkan"))
-        checkError(mpv_set_option_string(handle, "gpu-context", "moltenvk"))
-        checkError(mpv_set_option_string(handle, "hwdec", hardwareDecoding ? "videotoolbox" : "no"))
-        checkError(mpv_set_option_string(handle, "video-rotate", "no"))
-        checkError(mpv_set_option_string(handle, "keep-open", "yes"))
         checkError(mpv_set_option_string(handle, "sub-scale", String(format: "%.2f", initialSubtitleScale)))
         checkError(mpv_set_option_string(handle, "sub-font", initialSubtitleFont))
         checkError(mpv_set_option_string(handle, "sub-color", initialSubtitleColorHex))
@@ -95,7 +159,17 @@ final class MPVMetalViewController: UIViewController {
         checkError(mpv_set_option_string(handle, "sub-border-color", "#FF000000"))
         checkError(mpv_set_option_string(handle, "sub-pos", "\(max(0, min(100, initialSubtitlePosition)))"))
 
-        checkError(mpv_initialize(handle))
+        applyRenderOptions(handle, path: path, hwdecEnabled: hwdecEnabled)
+
+        let status = mpv_initialize(handle)
+        if status < 0 {
+            lastErrorMessage = String(cString: mpv_error_string(status))
+            print("[mpv] initialize failed on \(path.rawValue): \(lastErrorMessage)")
+            mpv_terminate_destroy(handle)
+            return false
+        }
+
+        mpv = handle
 
         if initialSpeed != 1.0 {
             var sp = initialSpeed
@@ -109,6 +183,7 @@ final class MPVMetalViewController: UIViewController {
         mpv_observe_property(handle, 0, MPVProperty.duration, MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, MPVProperty.speed, MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, MPVProperty.trackList, MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 0, "video-params/w", MPV_FORMAT_INT64)
 
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
@@ -117,53 +192,64 @@ final class MPVMetalViewController: UIViewController {
         }, Unmanaged.passUnretained(self).toOpaque())
 
         setupNotification()
+        print("[mpv] initialized OK with \(path.rawValue)")
+        return true
     }
 
     public func setupNotification() {
+        NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     @objc public func enterBackground() {
-        guard let mpv else { return }
         pause()
-        checkError(mpv_set_option_string(mpv, "vid", "no"))
     }
 
     @objc public func enterForeground() {
-        guard let mpv else { return }
-        checkError(mpv_set_option_string(mpv, "vid", "auto"))
+        setFlag(MPVProperty.pause, false)
+    }
+
+    // MARK: - Loading
+    private func loadPendingIfPossible() {
+        guard !didLoadPending, let url = pendingURL else { return }
+        guard view.bounds.width > 1, view.bounds.height > 1 else { return }
+        didLoadPending = true
+        loadFile(url, startTime: pendingStartTime)
     }
 
     func loadFile(_ url: URL, startTime: Double = 0) {
         guard let mpv else { return }
+        let target: String
+        if url.isFileURL {
+            target = url.path
+        } else {
+            target = url.absoluteString
+        }
         if startTime > 3 {
             mpv_set_property_string(mpv, "start", "\(Int(startTime))")
         } else {
             mpv_set_property_string(mpv, "start", "none")
         }
-        let target = url.isFileURL ? url.path : url.absoluteString
-        command("loadfile", args: [target, "replace"])
+        print("[mpv] loadfile -> \(target)")
+        command("loadfile", args: [target, "replace"], checkForErrors: false)
+        setFlag(MPVProperty.pause, false)
     }
 
     func togglePause() {
         getFlag(MPVProperty.pause) ? play() : pause()
     }
 
-    func play() {
-        setFlag(MPVProperty.pause, false)
-    }
-
-    func pause() {
-        setFlag(MPVProperty.pause, true)
-    }
+    func play() { setFlag(MPVProperty.pause, false) }
+    func pause() { setFlag(MPVProperty.pause, true) }
+    func isPaused() -> Bool { getFlag(MPVProperty.pause) }
 
     func seek(to seconds: Double) {
-        command("seek", args: [String(format: "%.2f", max(0, seconds)), "absolute"])
+        command("seek", args: [String(format: "%.2f", max(0, seconds)), "absolute"], checkForErrors: false)
     }
 
     func seekRelative(_ delta: Double) {
-        command("seek", args: [String(format: "%.2f", delta), "relative"])
+        command("seek", args: [String(format: "%.2f", delta), "relative"], checkForErrors: false)
     }
 
     func setSpeed(_ speed: Double) {
@@ -193,9 +279,9 @@ final class MPVMetalViewController: UIViewController {
     func addSubtitle(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         let path = url.isFileURL ? url.path : url.absoluteString
-        command("sub-add", args: [path, "select"])
+        command("sub-add", args: [path, "select"], checkForErrors: false)
         if scoped {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 url.stopAccessingSecurityScopedResource()
             }
         }
@@ -240,7 +326,7 @@ final class MPVMetalViewController: UIViewController {
     }
 
     private func refreshTracksAsync() {
-        queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, let mpv = self.mpv else { return }
             if let json = self.getString(MPVProperty.trackList) {
                 let parsed = Self.parseTrackList(json)
@@ -274,21 +360,25 @@ final class MPVMetalViewController: UIViewController {
 
     func command(_ command: String, args: [String?] = [], checkForErrors: Bool = true) {
         guard let mpv else { return }
-        var cargs = makeCArgs(command, args).map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
+        var cargs: [UnsafePointer<CChar>?] = []
+        for arg in [command] + args {
+            if let arg {
+                cargs.append(UnsafePointer<CChar>(strdup(arg)))
+            } else {
+                cargs.append(nil)
+            }
+        }
+        cargs.append(nil)
         defer {
             for ptr in cargs where ptr != nil {
                 free(UnsafeMutablePointer(mutating: ptr!))
             }
         }
         let status = mpv_command(mpv, &cargs)
-        if checkForErrors { checkError(status) }
-    }
-
-    private func makeCArgs(_ command: String, _ args: [String?]) -> [String?] {
-        var strArgs = args
-        strArgs.insert(command, at: 0)
-        strArgs.append(nil)
-        return strArgs
+        if checkForErrors && status < 0 {
+            lastErrorMessage = String(cString: mpv_error_string(status))
+            print("[mpv] command '\(command)' failed: \(lastErrorMessage)")
+        }
     }
 
     func readEvents() {
@@ -299,8 +389,35 @@ final class MPVMetalViewController: UIViewController {
                 if event.pointee.event_id == MPV_EVENT_NONE { break }
 
                 switch event.pointee.event_id {
+                case MPV_EVENT_LOG_MESSAGE:
+                    if let dataOpaque = event.pointee.data,
+                       let logMsg = UnsafePointer<mpv_event_log_message>(OpaquePointer(dataOpaque))?.pointee,
+                       let textPtr = logMsg.text, let prefixPtr = logMsg.prefix {
+                        let text = String(cString: textPtr).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let prefix = String(cString: prefixPtr)
+                        if !text.isEmpty {
+                            print("[mpv/\(prefix)] \(text)")
+                        }
+                    }
+
                 case MPV_EVENT_FILE_LOADED:
                     self.refreshTracksAsync()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onStatus?("Playing", false)
+                    }
+
+                case MPV_EVENT_END_FILE:
+                    if let dataOpaque = event.pointee.data,
+                       let endFile = UnsafePointer<mpv_event_end_file>(OpaquePointer(dataOpaque))?.pointee {
+                        if endFile.reason == MPV_END_FILE_REASON_ERROR {
+                            let message = String(cString: mpv_error_string(endFile.error))
+                            self.lastErrorMessage = message
+                            print("[mpv] end-file error: \(message)")
+                            DispatchQueue.main.async { [weak self] in
+                                self?.onStatus?("Cannot play this file: \(message)", true)
+                            }
+                        }
+                    }
 
                 case MPV_EVENT_PROPERTY_CHANGE:
                     guard let dataOpaque = event.pointee.data,
@@ -334,6 +451,13 @@ final class MPVMetalViewController: UIViewController {
                                 self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: val)
                             }
                         }
+                    case "video-params/w":
+                        if property.format == MPV_FORMAT_INT64,
+                           let w = UnsafePointer<Int64>(OpaquePointer(property.data))?.pointee, w > 1 {
+                            DispatchQueue.main.async { [weak self] in
+                                self?.onStatus?("Playing", false)
+                            }
+                        }
                     case MPVProperty.trackList:
                         if property.format == MPV_FORMAT_STRING,
                            let ptr = UnsafePointer<UnsafePointer<CChar>?>(OpaquePointer(property.data))?.pointee {
@@ -349,7 +473,6 @@ final class MPVMetalViewController: UIViewController {
                     }
 
                 case MPV_EVENT_SHUTDOWN:
-                    mpv_terminate_destroy(mpv)
                     self.mpv = nil
                     return
 
@@ -388,7 +511,8 @@ final class MPVMetalViewController: UIViewController {
 
     private func checkError(_ status: CInt) {
         if status < 0 {
-            print("MPV API error: \(String(cString: mpv_error_string(status)))")
+            lastErrorMessage = String(cString: mpv_error_string(status))
+            print("[mpv] API error: \(lastErrorMessage)")
         }
     }
 }

@@ -6,6 +6,8 @@ struct HomeView: View {
     @State private var showFolderPicker = false
     @State private var showVideoPicker = false
     @State private var gridColumnsCount: Int = 6
+    @State private var showSortSheet = false
+    @State private var showAddSheet = false
 
     var onSelectBrowseFilter: (BrowseFilter) -> Void
 
@@ -57,6 +59,20 @@ struct HomeView: View {
                 Task { await store.openSingleVideoFile(url, playImmediately: true) }
             }
         }
+        .confirmationDialog("Sort Library", isPresented: $showSortSheet, titleVisibility: .visible) {
+            ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
+                Button(opt.rawValue) {
+                    store.settings.sortOrder = opt.rawValue
+                    store.saveSettings()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Add Media", isPresented: $showAddSheet, titleVisibility: .visible) {
+            Button("Add Folder…") { showFolderPicker = true }
+            Button("Open Video File…") { showVideoPicker = true }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private var headerRow: some View {
@@ -67,66 +83,61 @@ struct HomeView: View {
 
             Spacer()
 
-            // Top-right Liquid Glass capsule pill (+ Add, Grid, Sort, Refresh)
-            InfuseGlassContainer(spacing: 14) {
-                HStack(spacing: 16) {
-                    Menu {
-                        Button { showFolderPicker = true } label: {
-                            Label("Add Folder", systemImage: "folder.badge.plus")
-                        }
-                        Button { showVideoPicker = true } label: {
-                            Label("Open Video File", systemImage: "film")
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(InfuseTheme.orange)
-                    }
+            // Top-right Liquid Glass capsule pill
+            HStack(spacing: 16) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(InfuseTheme.orange)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    Button {
-                        gridColumnsCount = (gridColumnsCount == 6) ? 4 : 6
-                    } label: {
-                        Image(systemName: gridColumnsCount == 6 ? "square.grid.2x2" : "square.grid.3x3")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.white)
-                    }
+                Button {
+                    gridColumnsCount = (gridColumnsCount == 6) ? 4 : 6
+                } label: {
+                    Image(systemName: gridColumnsCount == 6 ? "square.grid.2x2" : "square.grid.3x3")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    Menu {
-                        ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
-                            Button {
-                                store.settings.sortOrder = opt.rawValue
-                                store.saveSettings()
-                            } label: {
-                                HStack {
-                                    Text(opt.rawValue)
-                                    if store.settings.sortOrder == opt.rawValue {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
-                    }
+                Button {
+                    showSortSheet = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    Button {
-                        Task { await store.scanAllLocalSources() }
-                    } label: {
+                Button {
+                    Task { await store.scanAllLocalSources() }
+                } label: {
+                    Group {
                         if store.isScanning {
-                            ProgressView().tint(.white).scaleEffect(0.75)
+                            ProgressView().tint(.white).scaleEffect(0.7)
                         } else {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(.white)
                         }
                     }
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .infuseGlass(in: Capsule(), interactive: true)
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .infuseGlass(in: Capsule())
         }
         .padding(.horizontal, 28)
     }

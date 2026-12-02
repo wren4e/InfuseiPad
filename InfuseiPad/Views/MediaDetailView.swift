@@ -7,6 +7,7 @@ struct MediaDetailView: View {
 
     @State private var expandOverview = false
     @State private var selectedSeason: Int?
+    @State private var showMoreMenu = false
 
     private var currentItem: MediaItem {
         store.items.first(where: { $0.id == item.id }) ?? item
@@ -42,50 +43,46 @@ struct MediaDetailView: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            // Floating Top Liquid Glass Circles (< Back & ... More)
-            InfuseGlassContainer(spacing: 16) {
-                HStack {
-                    Button {
-                        onBack()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
-                            .infuseGlass(in: Circle(), interactive: true)
-                    }
-
-                    Spacer()
-
-                    Menu {
-                        Button {
-                            store.toggleWatched(currentItem.id)
-                        } label: {
-                            Label(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                                  systemImage: currentItem.isWatched ? "eye.slash" : "eye")
-                        }
-                        Button {
-                            store.toggleFavorite(currentItem.id)
-                        } label: {
-                            Label(currentItem.isFavorite ? "Remove Favorite" : "Add to Favorites",
-                                  systemImage: currentItem.isFavorite ? "star.slash" : "star")
-                        }
-                        Button {
-                            Task { await store.enrichItemMetadata(itemId: currentItem.id) }
-                        } label: {
-                            Label("Refresh Metadata", systemImage: "arrow.clockwise")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
-                            .infuseGlass(in: Circle(), interactive: true)
-                    }
+            // Floating top glass circles
+            HStack {
+                Button {
+                    onBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .infuseGlass(in: Circle())
                 }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    showMoreMenu = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .infuseGlass(in: Circle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 26)
             .padding(.top, 20)
+            .confirmationDialog("Options", isPresented: $showMoreMenu, titleVisibility: .visible) {
+                Button(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
+                    store.toggleWatched(currentItem.id)
+                }
+                Button(currentItem.isFavorite ? "Remove Favorite" : "Add to Favorites") {
+                    store.toggleFavorite(currentItem.id)
+                }
+                Button("Refresh Metadata") {
+                    Task { await store.enrichItemMetadata(itemId: currentItem.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
         }
     }
 
@@ -93,7 +90,7 @@ struct MediaDetailView: View {
         ZStack(alignment: .bottomLeading) {
             Color.clear
                 .frame(maxWidth: .infinity)
-                .frame(height: 520)
+                .frame(height: 660)
                 .overlay {
                     ArtworkImageView(item: currentItem, isBackdrop: true)
                 }
@@ -101,24 +98,25 @@ struct MediaDetailView: View {
 
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.25),
-                    .init(color: .black.opacity(0.65), location: 0.65),
+                    .init(color: .black.opacity(0.35), location: 0.0),
+                    .init(color: .clear, location: 0.28),
+                    .init(color: .black.opacity(0.72), location: 0.82),
                     .init(color: .black, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 520)
+            .frame(height: 660)
 
-            HStack(alignment: .bottom, spacing: 36) {
+            // Title + Play pinned to the BOTTOM-LEFT so the artwork stays unobstructed
+            HStack(alignment: .bottom, spacing: 0) {
                 leftActionColumn
-                    .frame(width: 260)
+                    .frame(width: 320, alignment: .leading)
 
-                rightMetadataColumn
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 32)
-            .padding(.bottom, 22)
+            .padding(.bottom, 26)
         }
     }
 
@@ -286,6 +284,11 @@ struct MediaDetailView: View {
 
     private var lowerContentSection: some View {
         VStack(alignment: .leading, spacing: 24) {
+            // Overview + metadata live BELOW the artwork so the backdrop stays fully visible
+            rightMetadataColumn
+                .padding(.horizontal, 32)
+                .padding(.top, 2)
+
             if !relatedEpisodes.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     // Season selector pills

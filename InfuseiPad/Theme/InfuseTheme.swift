@@ -63,7 +63,37 @@ enum InfuseTheme {
     }
 }
 
-// MARK: - Apple Liquid Glass (iOS 26+ Native + Specular Frosted Fallback for iOS 17-18)
+// MARK: - Liquid Glass surface (drawn strictly BEHIND content so taps always reach controls)
+
+struct GlassSurface<S: InsettableShape>: View {
+    let shape: S
+    var tint: Color? = nil
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                Color.clear.glassEffect(.regular.tint(tint), in: shape)
+            } else {
+                Color.clear.glassEffect(.regular, in: shape)
+            }
+        } else {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill((tint ?? Color.black).opacity(tint == nil ? 0.34 : 0.22))
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.30), Color.white.opacity(0.07)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.85
+                )
+            }
+        }
+    }
+}
+
+/// Non-interactive passthrough wrapper (kept for source compatibility).
 struct InfuseGlassContainer<Content: View>: View {
     let spacing: CGFloat
     @ViewBuilder let content: () -> Content
@@ -74,49 +104,18 @@ struct InfuseGlassContainer<Content: View>: View {
     }
 
     var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) {
-                content()
-            }
-        } else {
-            content()
-        }
+        content()
     }
 }
 
 extension View {
-    @ViewBuilder
+    /// Liquid Glass rendered as a background layer — never swallows touches on buttons or menus.
     func infuseGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
-        if #available(iOS 26.0, *) {
-            if let tint {
-                if interactive {
-                    self.glassEffect(.regular.tint(tint).interactive(), in: shape)
-                } else {
-                    self.glassEffect(.regular.tint(tint), in: shape)
-                }
-            } else {
-                if interactive {
-                    self.glassEffect(.regular.interactive(), in: shape)
-                } else {
-                    self.glassEffect(.regular, in: shape)
-                }
-            }
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .background((tint ?? Color.black).opacity(tint == nil ? 0.35 : 0.25), in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.85
-                    )
-                )
-                .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
-        }
+        self
+            .background { GlassSurface(shape: shape, tint: tint) }
+            .clipShape(shape)
+            .shadow(color: .black.opacity(0.42), radius: 14, y: 5)
+            .contentShape(shape)
     }
 }
 
