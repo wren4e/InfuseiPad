@@ -1,0 +1,575 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class LibraryStore: ObservableObject {
+    @Published var items: [MediaItem] = []
+    @Published var sources: [SavedSource] = []
+    @Published var settings: AppSettings = AppSettings()
+    @Published var isScanning: Bool = false
+    @Published var statusMessage: String?
+
+    @Published var activeTab: AppTab = .home
+    @Published var selectedDetailItem: MediaItem?
+    @Published var activePlaybackItem: MediaItem?
+
+    private let settingsKey = "infuseipad_settings_v2"
+    private var activeScopedURLs: [URL] = []
+
+    private var storeURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("InfuseiPad", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("library_v2.json")
+    }
+
+    private var appDocumentsURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    }
+
+    private struct PersistedState: Codable {
+        var items: [MediaItem]
+        var sources: [SavedSource]
+    }
+
+    init() {
+        loadSettings()
+        loadState()
+        ensureAppDocumentsSource()
+        Task {
+            await scanAllLocalSources()
+        }
+    }
+
+    // MARK: - Persistence
+    func loadSettings() {
+        if let data = UserDefaults.standard.data(forKey: settingsKey),
+           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            settings = decoded
+        }
+    }
+
+    func saveSettings() {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: settingsKey)
+        }
+    }
+
+    func loadState() {
+        guard let data = try? Data(contentsOf: storeURL),
+              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
+        items = state.items
+        sources = state.sources
+    }
+
+    func saveState() {
+        let state = PersistedState(items: items, sources: sources)
+        if let data = try? JSONEncoder().encode(state) {
+            try? data.write(to: storeURL, options: .atomic)
+        }
+    }
+
+    private func ensureAppDocumentsSource() {
+        if !sources.contains(where: { $0.type == .appDocuments }) {
+            let src = SavedSource(name: "On My iPad · InfuseiPad", type: .appDocuments, urlString: appDocumentsURL.absoluteString)
+            sources.insert(src, at: 0)
+            saveState()
+        }
+    }
+
+    // MARK: - Computed Shelves (Infuse 8 Home)
+    var realItems: [MediaItem] { items }
+
+    var upNextItems: [MediaItem] {
+        let inProg = items.filter { $0.isInProgress }.sorted { ($0.lastPlayed ?? $0.dateAdded) > ($1.lastPlayed ?? $1.dateAdded) }
+        if !inProg.isEmpty { return Array(inProg.prefix(10)) }
+        return Array(items.filter { !$0.isWatched }.sorted { $0.dateAdded > $1.dateAdded }.prefix(8))
+    }
+
+    var recentlyAddedItems: [MediaItem] {
+        sortedItems(items)
+    }
+
+    var movieItems: [MediaItem] {
+        sortedItems(items.filter { $0.mediaType == .movie || $0.mediaType == .video })
+    }
+
+    var tvShowItems: [MediaItem] {
+        sortedItems(items.filter { $0.mediaType == .episode })
+    }
+
+    var favoriteItems: [MediaItem] {
+        sortedItems(items.filter { $0.isFavorite })
+    }
+
+    var unwatchedItems: [MediaItem] {
+        sortedItems(items.filter { !$0.isWatched })
+    }
+
+    var allGenres: [String] {
+        let set = Set(items.flatMap { $0.genres })
+        if set.isEmpty {
+            return ["Action", "Adventure", "Animation", "Comedy", "Drama", "Sci-Fi", "Thriller"]
+        }
+        return set.sorted()
+    }
+
+    func sortedItems(_ list: [MediaItem]) -> [MediaItem] {
+        switch settings.sortOrder {
+        case SortOrderOption.dateAdded.rawValue:
+            return list.sorted { $0.dateAdded > $1.dateAdded }
+        case SortOrderOption.year.rawValue:
+            return list.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+        default:
+            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }
+    }
+
+    func episodesForSeries(of item: MediaItem) -> [MediaItem] {
+        let key = (item.seriesTitle ?? item.title).lowercased()
+        return items
+            .filter { $0.mediaType == .episode && ($0.seriesTitle ?? $0.title).lowercased() == key }
+            .sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
+    }
+
+    func items(for source: SavedSource) -> [MediaItem] {
+        items.filter { $0.sourceId == source.id }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    // MARK: - Storage Gauge
+    var deviceStorageInfo: (availableText: String, usedRatio: Double) {
+        do {
+            let attrs = try FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
+            let total = (attrs[.systemSize] as? NSNumber)?.doubleValue ?? 1
+            let free = (attrs[.systemFreeSize] as? NSNumber)?.doubleValue ?? 0
+            let availStr = ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file)
+            let ratio = max(0.05, min(1.0, (total - free) / max(total, 1)))
+            return ("\(availStr) available", ratio)
+        } catch {
+            return ("Storage ready", 0.35)
+        }
+    }
+
+    // MARK: - Actions on Items
+    func toggleWatched(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].isWatched.toggle()
+        if items[idx].isWatched { items[idx].watchedSeconds = items[idx].duration }
+        else { items[idx].watchedSeconds = 0 }
+        refreshSelectedIfNeeded(items[idx])
+        saveState()
+    }
+
+    func toggleFavorite(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].isFavorite.toggle()
+        refreshSelectedIfNeeded(items[idx])
+        saveState()
+    }
+
+    func toggleBookmark(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].isBookmarked.toggle()
+        refreshSelectedIfNeeded(items[idx])
+        saveState()
+    }
+
+    func updateProgress(itemId: String, position: Double, duration: Double) {
+        guard let idx = items.firstIndex(where: { $0.id == itemId }) else { return }
+        if duration > 5 { items[idx].duration = duration }
+        items[idx].watchedSeconds = max(0, position)
+        items[idx].lastPlayed = Date()
+        if items[idx].duration > 10 && position / items[idx].duration >= 0.94 {
+            items[idx].isWatched = true
+        }
+        refreshSelectedIfNeeded(items[idx])
+        saveState()
+    }
+
+    private func refreshSelectedIfNeeded(_ updated: MediaItem) {
+        if selectedDetailItem?.id == updated.id {
+            selectedDetailItem = updated
+        }
+    }
+
+    func playItem(_ item: MediaItem) {
+        // Re-activate security-scoped access for local folders if needed
+        if let srcId = item.sourceId, let src = sources.first(where: { $0.id == srcId }),
+           let data = src.bookmarkData {
+            var stale = false
+            if let folderURL = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                if folderURL.startAccessingSecurityScopedResource() {
+                    activeScopedURLs.append(folderURL)
+                }
+            }
+        }
+        if let local = item.localFileURLString, let u = URL(string: local), u.isFileURL {
+            _ = u.startAccessingSecurityScopedResource()
+        }
+        activePlaybackItem = item
+    }
+
+    // MARK: - Importing Local Files & Folders
+    func addFolderBookmark(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        do {
+            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let name = url.lastPathComponent.isEmpty ? "Local Folder" : url.lastPathComponent
+            let src = SavedSource(name: name, type: .localFolder, bookmarkData: bookmark, urlString: url.absoluteString)
+            sources.append(src)
+            saveState()
+            await scanFolderSource(src)
+        } catch {
+            statusMessage = "Could not save folder bookmark: \(error.localizedDescription)"
+        }
+    }
+
+    func openSingleVideoFile(_ url: URL, playImmediately: Bool = true) async {
+        _ = url.startAccessingSecurityScopedResource()
+        let item = buildMediaItem(from: url, sourceId: nil)
+        upsertItems([item])
+        saveState()
+        if playImmediately {
+            activePlaybackItem = item
+        }
+        await enrichItemMetadata(itemId: item.id)
+    }
+
+    func scanAllLocalSources() async {
+        isScanning = true
+        defer { isScanning = false }
+
+        for src in sources where src.type == .appDocuments || src.type == .localFolder {
+            await scanFolderSource(src)
+        }
+    }
+
+    func scanFolderSource(_ source: SavedSource) async {
+        var targetURL: URL?
+        var needStop = false
+
+        if source.type == .appDocuments {
+            targetURL = appDocumentsURL
+        } else if let data = source.bookmarkData {
+            var stale = false
+            if let resolved = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                needStop = resolved.startAccessingSecurityScopedResource()
+                targetURL = resolved
+            }
+        }
+
+        guard let folder = targetURL else { return }
+        defer { if needStop { folder.stopAccessingSecurityScopedResource() } }
+
+        var found: [MediaItem] = []
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        if let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+            while let fileURL = enumerator.nextObject() as? URL {
+                if FilenameParser.isVideoFile(fileURL) {
+                    found.append(buildMediaItem(from: fileURL, sourceId: source.id))
+                }
+            }
+        }
+
+        upsertItems(found)
+        if let idx = sources.firstIndex(where: { $0.id == source.id }) {
+            sources[idx].itemCount = found.count
+        }
+        saveState()
+
+        // Enrich up to 24 items per scan to keep network gentle
+        for item in found.prefix(24) where item.posterURLString == nil && item.backdropPath == nil {
+            await enrichItemMetadata(itemId: item.id)
+        }
+    }
+
+    // MARK: - Network Sources (WebDAV / Jellyfin / Direct URL)
+    func addWebDAVSource(name: String, urlString: String, username: String, password: String) async throws {
+        let entries = try await NetworkSourceService.listWebDAV(urlString: urlString, username: username, password: password)
+        let src = SavedSource(name: name, type: .webdav, urlString: urlString, username: username, password: password, itemCount: entries.filter { !$0.isDirectory }.count)
+        sources.append(src)
+        let mapped = entries.filter { !$0.isDirectory }.map { entry in
+            buildRemoteMediaItem(entry: entry, sourceId: src.id)
+        }
+        upsertItems(mapped)
+        saveState()
+        for item in mapped.prefix(16) {
+            await enrichItemMetadata(itemId: item.id)
+        }
+    }
+
+    func addJellyfinSource(name: String, serverURL: String, username: String, password: String) async throws {
+        let auth = try await NetworkSourceService.authenticateJellyfin(serverURL: serverURL, username: username, password: password)
+        let entries = try await NetworkSourceService.fetchJellyfinLibrary(serverURL: serverURL, userId: auth.userId, token: auth.token)
+        let src = SavedSource(name: name, type: .jellyfin, username: username, serverURL: serverURL, userId: auth.userId, accessToken: auth.token, itemCount: entries.count)
+        sources.append(src)
+        let mapped = entries.map { buildRemoteMediaItem(entry: $0, sourceId: src.id) }
+        upsertItems(mapped)
+        saveState()
+    }
+
+    func addDirectStreamURL(name: String, urlString: String) {
+        let src = SavedSource(name: name, type: .directURL, urlString: urlString, itemCount: 1)
+        sources.append(src)
+        let parsed = FilenameParser.parse(name)
+        let item = MediaItem(
+            id: "url_\(urlString)",
+            sourceId: src.id,
+            title: parsed.title.isEmpty ? name : parsed.title,
+            originalFilename: name,
+            mediaType: parsed.mediaType,
+            resolutionBadge: parsed.resolutionBadge,
+            codecBadge: parsed.codecBadge,
+            streamURLString: urlString
+        )
+        upsertItems([item])
+        saveState()
+    }
+
+    func removeSource(_ source: SavedSource) {
+        sources.removeAll { $0.id == source.id }
+        items.removeAll { $0.sourceId == source.id }
+        saveState()
+    }
+
+    // MARK: - Demo Preview Showcase (optional for immediate UI inspection)
+    var hasDemoItems: Bool {
+        items.contains(where: { $0.isDemo })
+    }
+
+    func loadDemoShowcase() {
+        clearDemoShowcase()
+        let sampleStream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+        let demos: [MediaItem] = [
+            MediaItem(
+                id: "demo_madmen",
+                title: "Mad Men",
+                originalFilename: "Mad.Men.S01E02.Ladies.Room.1080p.HEVC.mkv",
+                mediaType: .episode,
+                seriesTitle: "Mad Men",
+                season: 1,
+                episode: 2,
+                episodeTitle: "Ladies Room",
+                year: 2007,
+                overview: "Don continues to conceal his increasingly complicated personal life, even in the face of Roger Sterling's invitation to open up. Meanwhile, Peggy pines for the absent Pete while fending off the advances of coworkers.",
+                genres: ["Drama"],
+                duration: 2880,
+                watchedSeconds: 99,
+                resolutionBadge: "1080p",
+                codecBadge: "HEVC · DTS",
+                contentRating: "TV-14",
+                ratingText: "8.7",
+                streamURLString: sampleStream,
+                fileSizeBytes: 2_450_000_000,
+                lastPlayed: Date(),
+                isDemo: true
+            ),
+            MediaItem(
+                id: "demo_dune",
+                title: "Dune: Part Two",
+                originalFilename: "Dune.Part.Two.2024.2160p.HDR.Atmos.mkv",
+                mediaType: .movie,
+                year: 2024,
+                overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family. Facing a choice between the love of his life and the fate of the universe.",
+                genres: ["Sci-Fi", "Adventure"],
+                duration: 9960,
+                watchedSeconds: 3120,
+                isFavorite: true,
+                resolutionBadge: "4K",
+                codecBadge: "HEVC · HDR · Atmos",
+                contentRating: "PG-13",
+                ratingText: "8.5",
+                streamURLString: sampleStream,
+                fileSizeBytes: 42_300_000_000,
+                lastPlayed: Date().addingTimeInterval(-3600),
+                isDemo: true
+            ),
+            MediaItem(
+                id: "demo_bladerunner",
+                title: "Blade Runner 2049",
+                originalFilename: "Blade.Runner.2049.2017.2160p.DV.DTS.mkv",
+                mediaType: .movie,
+                year: 2017,
+                overview: "Young Blade Runner K's discovery of a long-buried secret leads him to track down former Blade Runner Rick Deckard, who's been missing for thirty years.",
+                genres: ["Sci-Fi", "Thriller"],
+                duration: 9840,
+                watchedSeconds: 6100,
+                isFavorite: true,
+                isBookmarked: true,
+                resolutionBadge: "4K",
+                codecBadge: "DV · DTS-HD",
+                contentRating: "R",
+                ratingText: "8.0",
+                streamURLString: sampleStream,
+                fileSizeBytes: 58_700_000_000,
+                lastPlayed: Date().addingTimeInterval(-7200),
+                isDemo: true
+            ),
+            MediaItem(
+                id: "demo_inception",
+                title: "Inception",
+                originalFilename: "Inception.2010.1080p.BluRay.x264.mkv",
+                mediaType: .movie,
+                year: 2010,
+                overview: "A thief who steals corporate secrets through the use of dream-sharing technology is given the inverse task of planting an idea into the mind of a C.E.O.",
+                genres: ["Action", "Sci-Fi", "Thriller"],
+                duration: 8880,
+                watchedSeconds: 0,
+                isWatched: false,
+                resolutionBadge: "1080p",
+                codecBadge: "H.264 · DTS",
+                contentRating: "PG-13",
+                ratingText: "8.8",
+                streamURLString: sampleStream,
+                fileSizeBytes: 14_800_000_000,
+                isDemo: true
+            ),
+            MediaItem(
+                id: "demo_spiderverse",
+                title: "Spider-Man: Across the Spider-Verse",
+                originalFilename: "Spider.Man.Across.The.Spider.Verse.2023.2160p.HDR.mkv",
+                mediaType: .movie,
+                year: 2023,
+                overview: "Miles Morales catapults across the Multiverse, where he encounters a team of Spider-People charged with protecting its very existence.",
+                genres: ["Animation", "Action", "Adventure"],
+                duration: 8400,
+                watchedSeconds: 1927,
+                isFavorite: true,
+                resolutionBadge: "4K",
+                codecBadge: "HEVC · Dolby",
+                contentRating: "PG",
+                ratingText: "8.6",
+                streamURLString: sampleStream,
+                fileSizeBytes: 28_400_000_000,
+                lastPlayed: Date().addingTimeInterval(-10000),
+                isDemo: true
+            ),
+            MediaItem(
+                id: "demo_interstellar",
+                title: "Interstellar",
+                originalFilename: "Interstellar.2014.2160p.IMAX.HDR.mkv",
+                mediaType: .movie,
+                year: 2014,
+                overview: "A team of explorers travel through a wormhole in space in an attempt to ensure humanity's survival.",
+                genres: ["Sci-Fi", "Drama"],
+                duration: 10140,
+                watchedSeconds: 10140,
+                isWatched: true,
+                resolutionBadge: "4K",
+                codecBadge: "HEVC · HDR",
+                contentRating: "PG-13",
+                ratingText: "8.7",
+                streamURLString: sampleStream,
+                fileSizeBytes: 61_200_000_000,
+                isDemo: true
+            )
+        ]
+        upsertItems(demos)
+        saveState()
+        Task {
+            for d in demos {
+                await enrichItemMetadata(itemId: d.id)
+            }
+        }
+    }
+
+    func clearDemoShowcase() {
+        items.removeAll { $0.isDemo }
+        saveState()
+    }
+
+    // MARK: - Helpers
+    private func buildMediaItem(from url: URL, sourceId: UUID?) -> MediaItem {
+        let filename = url.lastPathComponent
+        let parsed = FilenameParser.parse(filename)
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        return MediaItem(
+            id: "local_\(url.path)",
+            sourceId: sourceId,
+            title: parsed.title,
+            originalFilename: filename,
+            mediaType: parsed.mediaType,
+            seriesTitle: parsed.mediaType == .episode ? parsed.title : nil,
+            season: parsed.season,
+            episode: parsed.episode,
+            episodeTitle: parsed.episodeTitle,
+            year: parsed.year,
+            resolutionBadge: parsed.resolutionBadge,
+            codecBadge: parsed.codecBadge,
+            localFileURLString: url.absoluteString,
+            fileSizeBytes: size
+        )
+    }
+
+    private func buildRemoteMediaItem(entry: RemoteMediaEntry, sourceId: UUID) -> MediaItem {
+        let parsed = FilenameParser.parse(entry.name)
+        return MediaItem(
+            id: "remote_\(entry.urlString)",
+            sourceId: sourceId,
+            title: parsed.title,
+            originalFilename: entry.name,
+            mediaType: parsed.mediaType,
+            seriesTitle: parsed.mediaType == .episode ? parsed.title : nil,
+            season: parsed.season,
+            episode: parsed.episode,
+            year: entry.year ?? parsed.year,
+            overview: entry.overview,
+            duration: entry.duration,
+            resolutionBadge: parsed.resolutionBadge,
+            codecBadge: parsed.codecBadge,
+            posterURLString: entry.posterURLString,
+            backdropURLString: entry.backdropURLString,
+            streamURLString: entry.urlString,
+            streamHeaders: entry.headers,
+            fileSizeBytes: entry.sizeBytes
+        )
+    }
+
+    private func upsertItems(_ newItems: [MediaItem]) {
+        for item in newItems {
+            if let idx = items.firstIndex(where: { $0.id == item.id }) {
+                // Keep user progress/flags
+                var updated = item
+                updated.watchedSeconds = items[idx].watchedSeconds
+                updated.isWatched = items[idx].isWatched
+                updated.isFavorite = items[idx].isFavorite
+                updated.isBookmarked = items[idx].isBookmarked
+                updated.lastPlayed = items[idx].lastPlayed
+                updated.overview = items[idx].overview ?? item.overview
+                updated.posterURLString = items[idx].posterURLString ?? item.posterURLString
+                updated.backdropURLString = items[idx].backdropURLString ?? item.backdropURLString
+                updated.posterPath = items[idx].posterPath ?? item.posterPath
+                updated.backdropPath = items[idx].backdropPath ?? item.backdropPath
+                if items[idx].duration > 0 { updated.duration = items[idx].duration }
+                if !items[idx].genres.isEmpty { updated.genres = items[idx].genres }
+                items[idx] = updated
+            } else {
+                items.append(item)
+            }
+        }
+    }
+
+    func enrichItemMetadata(itemId: String) async {
+        guard let idx = items.firstIndex(where: { $0.id == itemId }) else { return }
+        let snapshot = items[idx]
+        let meta = await MetadataService.shared.enrich(
+            item: snapshot,
+            fetchOnline: settings.fetchOnlineMetadata,
+            tmdbApiKey: settings.tmdbApiKey
+        )
+        guard let currentIdx = items.firstIndex(where: { $0.id == itemId }) else { return }
+        if meta.duration > 0 { items[currentIdx].duration = meta.duration }
+        if let o = meta.overview, items[currentIdx].overview == nil { items[currentIdx].overview = o }
+        if !meta.genres.isEmpty && items[currentIdx].genres.isEmpty { items[currentIdx].genres = meta.genres }
+        if let cr = meta.contentRating, items[currentIdx].contentRating == nil { items[currentIdx].contentRating = cr }
+        if let rt = meta.ratingText, items[currentIdx].ratingText == nil { items[currentIdx].ratingText = rt }
+        if let p = meta.posterURLString, items[currentIdx].posterURLString == nil { items[currentIdx].posterURLString = p }
+        if let b = meta.backdropURLString, items[currentIdx].backdropURLString == nil { items[currentIdx].backdropURLString = b }
+        if let bp = meta.backdropPath { items[currentIdx].backdropPath = bp }
+        if let y = meta.year, items[currentIdx].year == nil { items[currentIdx].year = y }
+        saveState()
+    }
+}

@@ -1,49 +1,623 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PlayerView: View {
-    let url: URL
-    var onBack: () -> Void = {}
+    @EnvironmentObject var store: LibraryStore
+    let item: MediaItem
+    var onBack: () -> Void
+
     @StateObject private var coordinator = MPVMetalPlayerView.Coordinator()
-    @State private var isLoading = false
+
+    enum ActivePopover {
+        case audio, subtitles, info
+    }
+
     @State private var showControls = true
+    @State private var activePopover: ActivePopover?
+    @State private var aspectMode: AspectRatioMode = .fit
+    @State private var showSubImporter = false
+
+    // Seeking & Gesture state
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
+    @State private var gestureOverlayText: String?
+    @State private var gestureOverlayIcon: String?
+    @State private var dragStartTime: Double = 0
+    @State private var dragKind: DragKind = .none
+    @State private var currentVolume: Double = 100
+    @State private var startBrightness: Double = 0.6
+    @State private var hideWorkItem: DispatchWorkItem?
+    @State private var lastSavedAt: Date = .distantPast
+
+    enum DragKind { case none, horizontalSeek, brightness, volume }
+
+    private var effectiveTime: Double {
+        isScrubbing ? scrubTime : coordinator.currentTime
+    }
+
+    private var effectiveDuration: Double {
+        coordinator.duration > 0 ? coordinator.duration : item.duration
+    }
 
     var body: some View {
-        ZStack {
-            MPVMetalPlayerView(coordinator: coordinator)
-                .play(url)
-                .onPropertyChange { player, propertyName, propertyData in
-                    if propertyName == MPVProperty.pausedForCache {
-                        isLoading = (propertyData as? Bool) ?? false
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                if let url = item.playbackURL {
+                    MPVMetalPlayerView(coordinator: configureCoordinator(url: url))
+                        .ignoresSafeArea()
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.largeTitle)
+                            .foregroundStyle(InfuseTheme.orange)
+                        Text("Unable to open media URL")
+                            .foregroundStyle(.white)
+                        Button("Close", action: exitPlayer)
+                            .foregroundStyle(InfuseTheme.orange)
                     }
                 }
-                .ignoresSafeArea()
-                .onTapGesture { showControls.toggle() }
 
-            if isLoading {
-                ProgressView()
-                    .tint(.white)
-                    .scaleEffect(1.4)
-            }
-
-            if showControls {
-                VStack {
-                    HStack {
-                        Button(action: onBack) {
-                            Image(systemName: "chevron.left")
-                                .font(.title2.bold())
-                                .foregroundStyle(.white)
-                                .padding(12)
-                                .background(.black.opacity(0.4), in: Circle())
+                // Gesture capture layer
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { location in
+                        let step = Double(store.settings.seekIntervalSeconds)
+                        if location.x < geo.size.width * 0.45 {
+                            coordinator.seekRelative(-step)
+                            flashOverlay(icon: "gobackward.\(Int(step))", text: "-\(Int(step))s")
+                        } else if location.x > geo.size.width * 0.55 {
+                            coordinator.seekRelative(step)
+                            flashOverlay(icon: "goforward.\(Int(step))", text: "+\(Int(step))s")
                         }
-                        Spacer()
                     }
-                    .padding()
-                    Spacer()
+                    .onTapGesture(count: 1) {
+                        if activePopover != nil {
+                            activePopover = nil
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showControls.toggle()
+                            }
+                            if showControls { scheduleAutoHide() }
+                        }
+                    }
+                    .gesture(playerDragGesture(size: geo.size))
+
+                // Buffering Spinner
+                if coordinator.isBuffering {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(1.4)
                 }
-                .transition(.opacity)
+
+                // Transient Gesture Feedback Pill
+                if let text = gestureOverlayText, let icon = gestureOverlayIcon {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(InfuseTheme.orange)
+                        Text(text)
+                            .font(.system(size: 16, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7))
+                }
+
+                // Frosted Glass Controls HUD (matching blog-player.jpg)
+                if showControls {
+                    controlsOverlay(width: geo.size.width)
+                        .transition(.opacity)
+                }
             }
         }
-        .background(Color.black)
-        .animation(.easeInOut(duration: 0.2), value: showControls)
+        .statusBarHidden(!showControls)
+        .onAppear {
+            scheduleAutoHide()
+        }
+        .onChange(of: coordinator.currentTime) { _, newPos in
+            if Date().timeIntervalSince(lastSavedAt) >= 5.0 && newPos > 2 {
+                lastSavedAt = Date()
+                store.updateProgress(itemId: item.id, position: newPos, duration: effectiveDuration)
+            }
+        }
+        .onDisappear {
+            hideWorkItem?.cancel()
+            if coordinator.currentTime > 2 {
+                store.updateProgress(itemId: item.id, position: coordinator.currentTime, duration: effectiveDuration)
+            }
+            coordinator.stopAndCleanup()
+        }
+        .fileImporter(
+            isPresented: $showSubImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                coordinator.addExternalSubtitle(url)
+                flashOverlay(icon: "captions.bubble.fill", text: "Subtitle Added")
+            }
+        }
+    }
+
+    private func configureCoordinator(url: URL) -> MPVMetalPlayerView.Coordinator {
+        coordinator.playUrl = url
+        coordinator.initialStartTime = store.settings.autoResume && item.isInProgress ? item.watchedSeconds : 0
+        coordinator.initialSpeed = store.settings.defaultSpeed
+        coordinator.initialSubtitleScale = store.settings.subtitleScale
+        coordinator.preferredLanguages = store.settings.preferredLanguage
+        coordinator.hardwareDecoding = store.settings.hardwareDecoding
+        return coordinator
+    }
+
+    // MARK: - Controls Overlay
+    private func controlsOverlay(width: CGFloat) -> some View {
+        ZStack {
+            // Subtle top & bottom gradient scrims
+            VStack {
+                LinearGradient(colors: [Color.black.opacity(0.65), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 110)
+                Spacer()
+                LinearGradient(colors: [.clear, Color.black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 220)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                topBar
+                Spacer()
+
+                // Floating Frosted Popover Menu above bottom icons
+                if let pop = activePopover {
+                    HStack {
+                        Spacer()
+                        popoverCard(for: pop)
+                            .padding(.trailing, 28)
+                            .padding(.bottom, 10)
+                    }
+                }
+
+                bottomHUD(width: width)
+            }
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 14) {
+            Button(action: exitPlayer) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+            }
+
+            Spacer()
+
+            // Speed & Aspect Pills
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                        Button {
+                            coordinator.setSpeed(rate)
+                        } label: {
+                            HStack {
+                                Text(String(format: "%.2g×", rate))
+                                if abs(coordinator.speed - rate) < 0.01 {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(String(format: "%.2g×", coordinator.speed))
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.6))
+                }
+
+                Button {
+                    let all = AspectRatioMode.allCases
+                    let idx = all.firstIndex(of: aspectMode) ?? 0
+                    aspectMode = all[(idx + 1) % all.count]
+                    coordinator.setAspectMode(aspectMode)
+                    flashOverlay(icon: "aspectratio", text: aspectMode.rawValue)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "aspectratio")
+                        Text(aspectMode.rawValue)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.6))
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 20)
+    }
+
+    private func bottomHUD(width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Tier 1: Title on Left + Subtitles / Audio / Info buttons on Right
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.seriesTitle ?? item.title)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if item.mediaType == .episode || item.resolutionBadge != nil {
+                        Text(item.subtitleLine)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 12) {
+                    hudCircleIcon("captions.bubble.fill", active: activePopover == .subtitles) {
+                        togglePopover(.subtitles)
+                    }
+                    hudCircleIcon("waveform", active: activePopover == .audio) {
+                        togglePopover(.audio)
+                    }
+                    hudCircleIcon("info.circle", active: activePopover == .info) {
+                        togglePopover(.info)
+                    }
+                }
+            }
+
+            // Tier 2: Sleek Translucent Seekbar + Timestamps
+            VStack(spacing: 6) {
+                seekBar(totalWidth: max(200, width - 56))
+                HStack {
+                    Text(formatTime(effectiveTime))
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.82))
+                    Spacer()
+                    let remaining = max(0, effectiveDuration - effectiveTime)
+                    Text("-\(formatTime(remaining))")
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.82))
+                }
+            }
+
+            // Tier 3: Transport Controls
+            HStack(spacing: 34) {
+                Spacer()
+                Button {
+                    let step = Double(store.settings.seekIntervalSeconds)
+                    coordinator.seekRelative(-step)
+                    scheduleAutoHide()
+                } label: {
+                    Image(systemName: "gobackward.\(store.settings.seekIntervalSeconds)")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+
+                Button {
+                    coordinator.togglePause()
+                    scheduleAutoHide()
+                } label: {
+                    Image(systemName: coordinator.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 44)
+                }
+
+                Button {
+                    let step = Double(store.settings.seekIntervalSeconds)
+                    coordinator.seekRelative(step)
+                    scheduleAutoHide()
+                } label: {
+                    Image(systemName: "goforward.\(store.settings.seekIntervalSeconds)")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.bottom, 26)
+    }
+
+    private func seekBar(totalWidth: CGFloat) -> some View {
+        let dur = max(1, effectiveDuration)
+        let ratio = max(0, min(1, effectiveTime / dur))
+
+        return ZStack(alignment: .leading) {
+            Capsule()
+                .fill(Color.white.opacity(0.24))
+                .frame(height: isScrubbing ? 8 : 5)
+
+            Capsule()
+                .fill(Color.white.opacity(0.88))
+                .frame(width: max(0, ratio * totalWidth), height: isScrubbing ? 8 : 5)
+
+            // Crisp vertical playhead tick matching blog-player.jpg
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.white)
+                .frame(width: 3, height: isScrubbing ? 18 : 13)
+                .offset(x: max(0, min(totalWidth - 3, ratio * totalWidth - 1.5)))
+        }
+        .frame(height: 26)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    isScrubbing = true
+                    let pct = max(0, min(1, value.location.x / max(totalWidth, 1)))
+                    scrubTime = pct * dur
+                    hideWorkItem?.cancel()
+                }
+                .onEnded { value in
+                    let pct = max(0, min(1, value.location.x / max(totalWidth, 1)))
+                    let target = pct * dur
+                    coordinator.seek(to: target)
+                    isScrubbing = false
+                    scheduleAutoHide()
+                }
+        )
+    }
+
+    // MARK: - Frosted Popover (Audio / Subtitles / Info) matching blog-player.jpg
+    private func popoverCard(for pop: ActivePopover) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch pop {
+            case .audio:
+                Text("AUDIO TRACKS")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+
+                if coordinator.audioTracks.isEmpty {
+                    Text("Default Audio")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                } else {
+                    ForEach(coordinator.audioTracks) { track in
+                        popoverTrackRow(title: track.displayName, selected: track.isSelected) {
+                            coordinator.selectAudioTrack(track.id)
+                        }
+                    }
+                }
+
+            case .subtitles:
+                Text("SUBTITLES")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+
+                let noneSelected = !coordinator.subtitleTracks.contains(where: { $0.isSelected })
+                popoverTrackRow(title: "Off", selected: noneSelected) {
+                    coordinator.selectSubtitleTrack(0)
+                }
+
+                ForEach(coordinator.subtitleTracks) { track in
+                    popoverTrackRow(title: track.displayName, selected: track.isSelected) {
+                        coordinator.selectSubtitleTrack(track.id)
+                    }
+                }
+
+                Divider().background(Color.white.opacity(0.15)).padding(.horizontal, 10)
+
+                Button {
+                    showSubImporter = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus.circle.fill")
+                            .foregroundStyle(InfuseTheme.orange)
+                        Text("Load External Subtitle (.srt / .ass)")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+
+            case .info:
+                Text("MEDIA INFO")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.originalFilename)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    Text("Size: \(item.formattedFileSize)  ·  \(item.resolutionBadge ?? "Video")  \(item.codecBadge ?? "")")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                    Text("Engine: libmpv + MoltenVK Metal (\(store.settings.hardwareDecoding ? "VideoToolbox HW" : "Software"))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
+        }
+        .padding(.bottom, 6)
+        .frame(width: 320)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
+    }
+
+    private func popoverTrackRow(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 14.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .black : .white)
+                    .lineLimit(1)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(InfuseTheme.orange)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(selected ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 6)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func hudCircleIcon(_ systemName: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(active ? InfuseTheme.orange : .white)
+                .frame(width: 40, height: 40)
+                .background(active ? Color.white.opacity(0.22) : Color.white.opacity(0.12), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Touch Gestures (Seek / Brightness / Volume)
+    private func playerDragGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 22)
+            .onChanged { value in
+                if dragKind == .none {
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    if dx > dy {
+                        dragKind = .horizontalSeek
+                        dragStartTime = effectiveTime
+                    } else if value.startLocation.x < size.width * 0.45 {
+                        dragKind = .brightness
+                        startBrightness = Double(currentScreen()?.brightness ?? 0.5)
+                    } else {
+                        dragKind = .volume
+                    }
+                }
+
+                switch dragKind {
+                case .horizontalSeek:
+                    let delta = Double(value.translation.width / max(size.width, 1)) * 180.0
+                    let target = max(0, min(effectiveDuration > 0 ? effectiveDuration : dragStartTime + delta, dragStartTime + delta))
+                    isScrubbing = true
+                    scrubTime = target
+                    gestureOverlayIcon = delta >= 0 ? "goforward" : "gobackward"
+                    gestureOverlayText = formatTime(target)
+                case .brightness:
+                    let delta = -Double(value.translation.height / 240.0)
+                    let target = max(0.05, min(1.0, startBrightness + delta))
+                    currentScreen()?.brightness = CGFloat(target)
+                    gestureOverlayIcon = "sun.max.fill"
+                    gestureOverlayText = "\(Int(target * 100))%"
+                case .volume:
+                    let delta = -Double(value.translation.height / 2.2)
+                    let target = max(0, min(150, currentVolume + delta))
+                    coordinator.setVolume(target)
+                    gestureOverlayIcon = target < 1 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+                    gestureOverlayText = "\(Int(target))%"
+                case .none:
+                    break
+                }
+            }
+            .onEnded { value in
+                switch dragKind {
+                case .horizontalSeek:
+                    let delta = Double(value.translation.width / max(size.width, 1)) * 180.0
+                    let target = max(0, min(effectiveDuration > 0 ? effectiveDuration : dragStartTime + delta, dragStartTime + delta))
+                    coordinator.seek(to: target)
+                    isScrubbing = false
+                case .volume:
+                    let delta = -Double(value.translation.height / 2.2)
+                    currentVolume = max(0, min(150, currentVolume + delta))
+                default:
+                    break
+                }
+                dragKind = .none
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    gestureOverlayText = nil
+                    gestureOverlayIcon = nil
+                }
+            }
+    }
+
+    private func togglePopover(_ target: ActivePopover) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            activePopover = (activePopover == target) ? nil : target
+        }
+        hideWorkItem?.cancel()
+        if activePopover == nil { scheduleAutoHide() }
+    }
+
+    private func scheduleAutoHide() {
+        hideWorkItem?.cancel()
+        let work = DispatchWorkItem {
+            if !coordinator.isPaused && activePopover == nil && !isScrubbing {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    showControls = false
+                }
+            }
+        }
+        hideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + store.settings.autoHideControlsSeconds, execute: work)
+    }
+
+    private func flashOverlay(icon: String, text: String) {
+        gestureOverlayIcon = icon
+        gestureOverlayText = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            if gestureOverlayText == text {
+                gestureOverlayText = nil
+                gestureOverlayIcon = nil
+            }
+        }
+    }
+
+    private func exitPlayer() {
+        if coordinator.currentTime > 2 {
+            store.updateProgress(itemId: item.id, position: coordinator.currentTime, duration: effectiveDuration)
+        }
+        coordinator.stopAndCleanup()
+        onBack()
+    }
+
+    private func currentScreen() -> UIScreen? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen
+    }
+
+    private func formatTime(_ sec: Double) -> String {
+        guard sec.isFinite && sec >= 0 else { return "00:00" }
+        let total = Int(sec)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
     }
 }

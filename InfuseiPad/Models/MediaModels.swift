@@ -1,0 +1,183 @@
+import Foundation
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case home, search, files, settings
+    var id: String { rawValue }
+}
+
+enum MediaType: String, Codable {
+    case movie
+    case episode
+    case video
+}
+
+enum MediaSourceType: String, Codable, CaseIterable {
+    case appDocuments = "Local App Folder"
+    case localFolder = "Files Folder"
+    case singleFile = "Single Video"
+    case webdav = "WebDAV"
+    case jellyfin = "Jellyfin"
+    case directURL = "Stream URL"
+
+    var badgeText: String {
+        switch self {
+        case .appDocuments: return "IPAD"
+        case .localFolder: return "FILES"
+        case .singleFile: return "FILE"
+        case .webdav: return "DAV"
+        case .jellyfin: return "JF"
+        case .directURL: return "URL"
+        }
+    }
+}
+
+struct SavedSource: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var type: MediaSourceType
+    var bookmarkData: Data?
+    var urlString: String?
+    var username: String?
+    var password: String?
+    var serverURL: String?
+    var userId: String?
+    var accessToken: String?
+    var dateAdded: Date = Date()
+    var itemCount: Int = 0
+}
+
+struct MediaItem: Identifiable, Codable, Equatable {
+    var id: String
+    var sourceId: UUID?
+    var title: String
+    var originalFilename: String
+    var mediaType: MediaType = .movie
+    var seriesTitle: String?
+    var season: Int?
+    var episode: Int?
+    var episodeTitle: String?
+    var year: Int?
+    var overview: String?
+    var genres: [String] = []
+    var duration: Double = 0
+    var watchedSeconds: Double = 0
+    var isWatched: Bool = false
+    var isFavorite: Bool = false
+    var isBookmarked: Bool = false
+    var resolutionBadge: String?
+    var codecBadge: String?
+    var contentRating: String?
+    var ratingText: String?
+    var posterPath: String?
+    var backdropPath: String?
+    var posterURLString: String?
+    var backdropURLString: String?
+    var localFileURLString: String?
+    var streamURLString: String?
+    var streamHeaders: [String: String]?
+    var fileSizeBytes: Int64 = 0
+    var dateAdded: Date = Date()
+    var lastPlayed: Date?
+    var isDemo: Bool = false
+
+    var progress: Double {
+        guard duration > 10, watchedSeconds > 0 else { return 0 }
+        return min(1.0, max(0.0, watchedSeconds / duration))
+    }
+
+    var isInProgress: Bool {
+        watchedSeconds > 15 && !isWatched && (duration <= 0 || progress < 0.94)
+    }
+
+    var subtitleLine: String {
+        if mediaType == .episode, let s = season, let e = episode {
+            let epTitle = episodeTitle.map { " - \($0)" } ?? ""
+            return "S\(s) · E\(e)\(epTitle)"
+        }
+        var parts: [String] = []
+        if let year { parts.append("\(year)") }
+        if let resolutionBadge { parts.append(resolutionBadge) }
+        if parts.isEmpty, let firstGenre = genres.first { parts.append(firstGenre) }
+        return parts.isEmpty ? "Video" : parts.joined(separator: " · ")
+    }
+
+    var formattedDuration: String {
+        guard duration > 0 else { return "" }
+        let total = Int(duration)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        if h > 0 { return "\(h)h \(m)m" }
+        return "\(max(1, m)) min"
+    }
+
+    var formattedFileSize: String {
+        guard fileSizeBytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+    }
+
+    var playbackURL: URL? {
+        if let local = localFileURLString, let u = URL(string: local) { return u }
+        if let stream = streamURLString, let u = URL(string: stream) { return u }
+        return nil
+    }
+}
+
+struct MPVTrackItem: Identifiable, Equatable {
+    let id: Int
+    let type: String // "audio" or "sub"
+    let title: String
+    let lang: String?
+    let codec: String?
+    let isSelected: Bool
+    let isDefault: Bool
+
+    var displayName: String {
+        var parts: [String] = []
+        if !title.isEmpty {
+            parts.append(title)
+        } else if let lang, !lang.isEmpty {
+            parts.append(Locale.current.localizedString(forLanguageCode: lang)?.capitalized ?? lang.uppercased())
+        } else {
+            parts.append("Track \(id)")
+        }
+        if let lang, !lang.isEmpty, !title.localizedCaseInsensitiveContains(lang) {
+            parts.append(lang.uppercased())
+        }
+        if let codec, !codec.isEmpty {
+            parts.append(codec.uppercased())
+        }
+        if isDefault {
+            parts.append("(Default)")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+enum AspectRatioMode: String, CaseIterable, Identifiable {
+    case fit = "Fit"
+    case fill = "Fill"
+    case wide16x9 = "16:9"
+
+    var id: String { rawValue }
+}
+
+struct AppSettings: Codable, Equatable {
+    var autoResume: Bool = true
+    var hardwareDecoding: Bool = true
+    var defaultSpeed: Double = 1.0
+    var seekIntervalSeconds: Int = 15
+    var autoHideControlsSeconds: Double = 4.0
+    var subtitleScale: Double = 1.0
+    var preferredLanguage: String = "fa,en"
+    var fetchOnlineMetadata: Bool = true
+    var tmdbApiKey: String = ""
+    var showFilenames: Bool = false
+    var showWatchedIndicators: Bool = true
+    var sortOrder: String = "Title"
+}
+
+enum SortOrderOption: String, CaseIterable {
+    case title = "Title"
+    case dateAdded = "Date Added"
+    case year = "Release Year"
+}

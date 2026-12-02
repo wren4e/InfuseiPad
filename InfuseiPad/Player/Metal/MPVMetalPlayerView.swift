@@ -3,49 +3,136 @@ import SwiftUI
 
 struct MPVMetalPlayerView: UIViewControllerRepresentable {
     @ObservedObject var coordinator: Coordinator
-    
-    func makeUIViewController(context: Context) -> some UIViewController {
-        let mpv =  MPVMetalViewController()
+
+    func makeUIViewController(context: Context) -> MPVMetalViewController {
+        let mpv = MPVMetalViewController()
         mpv.playDelegate = coordinator
         mpv.playUrl = coordinator.playUrl
-        
+        mpv.initialStartTime = coordinator.initialStartTime
+        mpv.initialSpeed = coordinator.initialSpeed
+        mpv.initialSubtitleScale = coordinator.initialSubtitleScale
+        mpv.preferredLanguages = coordinator.preferredLanguages
+        mpv.hardwareDecoding = coordinator.hardwareDecoding
+
         context.coordinator.player = mpv
         return mpv
     }
-    
-    func updateUIViewController(_ uiViewController: UIViewControllerType, context: Context) {
+
+    func updateUIViewController(_ uiViewController: MPVMetalViewController, context: Context) {
     }
-    
+
+    static func dismantleUIViewController(_ uiViewController: MPVMetalViewController, coordinator: Coordinator) {
+        uiViewController.cleanup()
+    }
+
     public func makeCoordinator() -> Coordinator {
         coordinator
     }
-    
-    func play(_ url: URL) -> Self {
+
+    func play(_ url: URL, startTime: Double = 0) -> Self {
         coordinator.playUrl = url
+        coordinator.initialStartTime = startTime
         return self
     }
-    
+
     func onPropertyChange(_ handler: @escaping (MPVMetalViewController, String, Any?) -> Void) -> Self {
         coordinator.onPropertyChange = handler
         return self
     }
-    
+
     @MainActor
     public final class Coordinator: MPVPlayerDelegate, ObservableObject {
         weak var player: MPVMetalViewController?
-        
-        var playUrl : URL?
+
+        var playUrl: URL?
+        var initialStartTime: Double = 0
+        var initialSpeed: Double = 1.0
+        var initialSubtitleScale: Double = 1.0
+        var preferredLanguages: String = "fa,en"
+        var hardwareDecoding: Bool = true
         var onPropertyChange: ((MPVMetalViewController, String, Any?) -> Void)?
-        
+
+        @Published var isPaused: Bool = false
+        @Published var isBuffering: Bool = false
+        @Published var currentTime: Double = 0
+        @Published var duration: Double = 0
+        @Published var speed: Double = 1.0
+        @Published var audioTracks: [MPVTrackItem] = []
+        @Published var subtitleTracks: [MPVTrackItem] = []
+
         func play(_ url: URL) {
             player?.loadFile(url)
         }
-        
+
+        func togglePause() {
+            player?.togglePause()
+        }
+
+        func seek(to seconds: Double) {
+            currentTime = max(0, min(duration > 0 ? duration : seconds, seconds))
+            player?.seek(to: seconds)
+        }
+
+        func seekRelative(_ delta: Double) {
+            player?.seekRelative(delta)
+        }
+
+        func setSpeed(_ newSpeed: Double) {
+            speed = newSpeed
+            player?.setSpeed(newSpeed)
+        }
+
+        func selectAudioTrack(_ id: Int) {
+            player?.setAudioTrack(id)
+        }
+
+        func selectSubtitleTrack(_ id: Int) {
+            player?.setSubtitleTrack(id)
+        }
+
+        func addExternalSubtitle(_ url: URL) {
+            player?.addSubtitle(url: url)
+        }
+
+        func setSubtitleScale(_ scale: Double) {
+            player?.setSubtitleScale(scale)
+        }
+
+        func setAspectMode(_ mode: AspectRatioMode) {
+            player?.setAspectMode(mode)
+        }
+
+        func setVolume(_ volume: Double) {
+            player?.setVolume(volume)
+        }
+
+        func stopAndCleanup() {
+            player?.cleanup()
+        }
+
         func propertyChange(mpv: OpaquePointer, propertyName: String, data: Any?) {
-            guard let player else { return }
-            
-            self.onPropertyChange?(player, propertyName, data)
+            switch propertyName {
+            case MPVProperty.pause:
+                if let val = data as? Bool { isPaused = val }
+            case MPVProperty.pausedForCache:
+                if let val = data as? Bool { isBuffering = val }
+            case MPVProperty.timePos:
+                if let val = data as? Double { currentTime = val }
+            case MPVProperty.duration:
+                if let val = data as? Double { duration = val }
+            case MPVProperty.speed:
+                if let val = data as? Double { speed = val }
+            case MPVProperty.trackList:
+                if let tuple = data as? ([MPVTrackItem], [MPVTrackItem]) {
+                    audioTracks = tuple.0
+                    subtitleTracks = tuple.1
+                }
+            default:
+                break
+            }
+            if let player {
+                self.onPropertyChange?(player, propertyName, data)
+            }
         }
     }
 }
-

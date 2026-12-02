@@ -2,261 +2,364 @@ import Foundation
 import UIKit
 import Libmpv
 
-// warning: metal API validation has been disabled to ignore crash when playing HDR videos.
-// Edit Scheme -> Run -> Diagnostics -> Metal API Validation -> Turn it off
-// https://github.com/KhronosGroup/MoltenVK/issues/2226
 final class MPVMetalViewController: UIViewController {
     var metalLayer = MetalLayer()
-    var mpv: OpaquePointer!
+    var mpv: OpaquePointer?
     var playDelegate: MPVPlayerDelegate?
     lazy var queue = DispatchQueue(label: "mpv", qos: .userInitiated)
-    
+    private var isCleanedUp = false
+
     var playUrl: URL?
-    var hdrAvailable : Bool = false
-    var hdrEnabled = false {
-        didSet {
-            // FIXME: target-colorspace-hint does not support being changed at runtime.
-            // this option should be set as early as possible otherwise can cause issues
-            // not recommended to use this way.
-            if hdrEnabled {
-                checkError(mpv_set_option_string(mpv, "target-colorspace-hint", "yes"))
-            } else {
-                checkError(mpv_set_option_string(mpv, "target-colorspace-hint", "no"))
-            }
-        }
-    }
-    
+    var initialStartTime: Double = 0
+    var initialSpeed: Double = 1.0
+    var initialSubtitleScale: Double = 1.0
+    var preferredLanguages: String = "fa,en"
+    var hardwareDecoding: Bool = true
+    var hdrAvailable: Bool = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        
-        metalLayer.frame = view.frame
-        print(view.bounds)
-        print(view.frame)
+
+        metalLayer.frame = view.bounds
         metalLayer.contentsScale = UIScreen.main.nativeScale
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor
-        
         view.layer.addSublayer(metalLayer)
-        
+
         setupMpv()
-        
+
         if let url = playUrl {
-            loadFile(url)
+            loadFile(url, startTime: initialStartTime)
         }
     }
-    
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        
-        metalLayer.frame = view.frame
+        metalLayer.frame = view.bounds
     }
-    
-    func setupMpv() {
-        mpv = mpv_create()
-        if mpv == nil {
-            print("failed creating context\n")
-            exit(1)
+
+    deinit {
+        cleanup()
+    }
+
+    func cleanup() {
+        guard !isCleanedUp else { return }
+        isCleanedUp = true
+        NotificationCenter.default.removeObserver(self)
+        guard let handle = mpv else { return }
+        mpv = nil
+        mpv_set_wakeup_callback(handle, nil, nil)
+        queue.async {
+            mpv_terminate_destroy(handle)
         }
-        
-        // https://mpv.io/manual/stable/#options
+    }
+
+    func setupMpv() {
+        let handle = mpv_create()
+        guard let handle else {
+            print("failed creating mpv context")
+            return
+        }
+        mpv = handle
+
 #if DEBUG
-        checkError(mpv_request_log_messages(mpv, "debug"))
+        checkError(mpv_request_log_messages(handle, "warn"))
 #else
-        checkError(mpv_request_log_messages(mpv, "no"))
+        checkError(mpv_request_log_messages(handle, "no"))
 #endif
-#if os(macOS)
-        checkError(mpv_set_option_string(mpv, "input-media-keys", "yes"))
-#endif
-        checkError(mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &metalLayer))
-        checkError(mpv_set_option_string(mpv, "subs-match-os-language", "yes"))
-        checkError(mpv_set_option_string(mpv, "subs-fallback", "yes"))
-        checkError(mpv_set_option_string(mpv, "vo", "gpu-next"))
-        checkError(mpv_set_option_string(mpv, "gpu-api", "vulkan"))
-        checkError(mpv_set_option_string(mpv, "gpu-context", "moltenvk"))
-        checkError(mpv_set_option_string(mpv, "hwdec", "videotoolbox"))
-        checkError(mpv_set_option_string(mpv, "video-rotate", "no"))
+        var layerPtr = metalLayer
+        checkError(mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerPtr))
+        checkError(mpv_set_option_string(handle, "subs-match-os-language", "yes"))
+        checkError(mpv_set_option_string(handle, "subs-fallback", "yes"))
+        if !preferredLanguages.isEmpty {
+            checkError(mpv_set_option_string(handle, "slang", preferredLanguages))
+            checkError(mpv_set_option_string(handle, "alang", preferredLanguages))
+        }
+        checkError(mpv_set_option_string(handle, "vo", "gpu-next"))
+        checkError(mpv_set_option_string(handle, "gpu-api", "vulkan"))
+        checkError(mpv_set_option_string(handle, "gpu-context", "moltenvk"))
+        checkError(mpv_set_option_string(handle, "hwdec", hardwareDecoding ? "videotoolbox" : "no"))
+        checkError(mpv_set_option_string(handle, "video-rotate", "no"))
+        checkError(mpv_set_option_string(handle, "keep-open", "yes"))
+        checkError(mpv_set_option_string(handle, "sub-scale", String(format: "%.2f", initialSubtitleScale)))
 
-//        checkError(mpv_set_option_string(mpv, "target-colorspace-hint", "yes")) // HDR passthrough
-//        checkError(mpv_set_option_string(mpv, "tone-mapping-visualize", "yes"))  // only for debugging purposes
-//        checkError(mpv_set_option_string(mpv, "profile", "fast"))   // can fix frame drop in poor device when play 4k
+        checkError(mpv_initialize(handle))
 
-        
-        checkError(mpv_initialize(mpv))
-        
-        mpv_observe_property(mpv, 0, MPVProperty.videoParamsSigPeak, MPV_FORMAT_DOUBLE)
-        mpv_observe_property(mpv, 0, MPVProperty.pausedForCache, MPV_FORMAT_FLAG)
-        mpv_set_wakeup_callback(self.mpv, { (ctx) in
-            let client = unsafeBitCast(ctx, to: MPVMetalViewController.self)
+        if initialSpeed != 1.0 {
+            var sp = initialSpeed
+            mpv_set_property(handle, MPVProperty.speed, MPV_FORMAT_DOUBLE, &sp)
+        }
+
+        mpv_observe_property(handle, 0, MPVProperty.videoParamsSigPeak, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 0, MPVProperty.pausedForCache, MPV_FORMAT_FLAG)
+        mpv_observe_property(handle, 0, MPVProperty.pause, MPV_FORMAT_FLAG)
+        mpv_observe_property(handle, 0, MPVProperty.timePos, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 0, MPVProperty.duration, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 0, MPVProperty.speed, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 0, MPVProperty.trackList, MPV_FORMAT_STRING)
+
+        mpv_set_wakeup_callback(handle, { ctx in
+            guard let ctx else { return }
+            let client = Unmanaged<MPVMetalViewController>.fromOpaque(ctx).takeUnretainedValue()
             client.readEvents()
-        }, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()))
+        }, Unmanaged.passUnretained(self).toOpaque())
 
         setupNotification()
     }
-    
+
     public func setupNotification() {
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
-    
+
     @objc public func enterBackground() {
-        // fix black screen issue when app enter foreground again
+        guard let mpv else { return }
         pause()
         checkError(mpv_set_option_string(mpv, "vid", "no"))
     }
-    
+
     @objc public func enterForeground() {
+        guard let mpv else { return }
         checkError(mpv_set_option_string(mpv, "vid", "auto"))
-        play()
     }
-    
-    
-    func loadFile(
-        _ url: URL
-    ) {
-        var args = [url.absoluteString]
-        var options = [String]()
-        
-        args.append("replace")
-        
-        if !options.isEmpty {
-            args.append(options.joined(separator: ","))
+
+    func loadFile(_ url: URL, startTime: Double = 0) {
+        guard let mpv else { return }
+        if startTime > 3 {
+            mpv_set_property_string(mpv, "start", "\(Int(startTime))")
+        } else {
+            mpv_set_property_string(mpv, "start", "none")
         }
-        
-        command("loadfile", args: args)
+        let target = url.isFileURL ? url.path : url.absoluteString
+        command("loadfile", args: [target, "replace"])
     }
-    
+
     func togglePause() {
         getFlag(MPVProperty.pause) ? play() : pause()
     }
-    
+
     func play() {
         setFlag(MPVProperty.pause, false)
     }
-    
+
     func pause() {
         setFlag(MPVProperty.pause, true)
     }
-    
-    private func getDouble(_ name: String) -> Double {
-        guard mpv != nil else { return 0.0 }
-        var data = Double()
-        mpv_get_property(mpv, name, MPV_FORMAT_DOUBLE, &data)
-        return data
+
+    func seek(to seconds: Double) {
+        command("seek", args: [String(format: "%.2f", max(0, seconds)), "absolute"])
     }
-    
+
+    func seekRelative(_ delta: Double) {
+        command("seek", args: [String(format: "%.2f", delta), "relative"])
+    }
+
+    func setSpeed(_ speed: Double) {
+        guard let mpv else { return }
+        var val = speed
+        mpv_set_property(mpv, MPVProperty.speed, MPV_FORMAT_DOUBLE, &val)
+    }
+
+    func setVolume(_ volume: Double) {
+        guard let mpv else { return }
+        var val = max(0, min(150, volume))
+        mpv_set_property(mpv, MPVProperty.volume, MPV_FORMAT_DOUBLE, &val)
+    }
+
+    func setAudioTrack(_ id: Int) {
+        guard let mpv else { return }
+        mpv_set_property_string(mpv, "aid", "\(id)")
+        refreshTracksAsync()
+    }
+
+    func setSubtitleTrack(_ id: Int) {
+        guard let mpv else { return }
+        mpv_set_property_string(mpv, "sid", id <= 0 ? "no" : "\(id)")
+        refreshTracksAsync()
+    }
+
+    func addSubtitle(url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        let path = url.isFileURL ? url.path : url.absoluteString
+        command("sub-add", args: [path, "select"])
+        if scoped {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        refreshTracksAsync()
+    }
+
+    func setSubtitleScale(_ scale: Double) {
+        guard let mpv else { return }
+        mpv_set_property_string(mpv, "sub-scale", String(format: "%.2f", scale))
+    }
+
+    func setAspectMode(_ mode: AspectRatioMode) {
+        guard let mpv else { return }
+        switch mode {
+        case .fit:
+            mpv_set_property_string(mpv, "panscan", "0.0")
+            mpv_set_property_string(mpv, "video-aspect-override", "-1")
+        case .fill:
+            mpv_set_property_string(mpv, "panscan", "1.0")
+            mpv_set_property_string(mpv, "video-aspect-override", "-1")
+        case .wide16x9:
+            mpv_set_property_string(mpv, "panscan", "0.0")
+            mpv_set_property_string(mpv, "video-aspect-override", "16:9")
+        }
+    }
+
+    private func refreshTracksAsync() {
+        queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            if let json = self.getString(MPVProperty.trackList) {
+                let parsed = Self.parseTrackList(json)
+                DispatchQueue.main.async {
+                    self.playDelegate?.propertyChange(mpv: mpv, propertyName: MPVProperty.trackList, data: parsed)
+                }
+            }
+        }
+    }
+
     private func getString(_ name: String) -> String? {
-        guard mpv != nil else { return nil }
-        let cstr = mpv_get_property_string(mpv, name)
-        let str: String? = cstr == nil ? nil : String(cString: cstr!)
+        guard let mpv else { return nil }
+        guard let cstr = mpv_get_property_string(mpv, name) else { return nil }
+        let str = String(cString: cstr)
         mpv_free(cstr)
         return str
     }
-    
+
     private func getFlag(_ name: String) -> Bool {
-        var data = Int64()
+        guard let mpv else { return false }
+        var data: Int32 = 0
         mpv_get_property(mpv, name, MPV_FORMAT_FLAG, &data)
-        return data > 0
+        return data != 0
     }
-    
+
     private func setFlag(_ name: String, _ flag: Bool) {
-        guard mpv != nil else { return }
-        var data: Int = flag ? 1 : 0
+        guard let mpv else { return }
+        var data: Int32 = flag ? 1 : 0
         mpv_set_property(mpv, name, MPV_FORMAT_FLAG, &data)
     }
-    
-    
-    func command(
-        _ command: String,
-        args: [String?] = [],
-        checkForErrors: Bool = true,
-        returnValueCallback: ((Int32) -> Void)? = nil
-    ) {
-        guard mpv != nil else {
-            return
-        }
+
+    func command(_ command: String, args: [String?] = [], checkForErrors: Bool = true) {
+        guard let mpv else { return }
         var cargs = makeCArgs(command, args).map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
         defer {
             for ptr in cargs where ptr != nil {
                 free(UnsafeMutablePointer(mutating: ptr!))
             }
         }
-        //print("\(command) -- \(args)")
-        let returnValue = mpv_command(mpv, &cargs)
-        if checkForErrors {
-            checkError(returnValue)
-        }
-        if let cb = returnValueCallback {
-            cb(returnValue)
-        }
+        let status = mpv_command(mpv, &cargs)
+        if checkForErrors { checkError(status) }
     }
 
     private func makeCArgs(_ command: String, _ args: [String?]) -> [String?] {
-        if !args.isEmpty, args.last == nil {
-            fatalError("Command do not need a nil suffix")
-        }
-        
         var strArgs = args
         strArgs.insert(command, at: 0)
         strArgs.append(nil)
-        
         return strArgs
     }
-    
+
     func readEvents() {
         queue.async { [weak self] in
             guard let self else { return }
-            
-            while self.mpv != nil {
-                let event = mpv_wait_event(self.mpv, 0)
-                if event?.pointee.event_id == MPV_EVENT_NONE {
+            while let mpv = self.mpv {
+                guard let event = mpv_wait_event(mpv, 0) else { break }
+                if event.pointee.event_id == MPV_EVENT_NONE { break }
+
+                switch event.pointee.event_id {
+                case MPV_EVENT_FILE_LOADED:
+                    self.refreshTracksAsync()
+
+                case MPV_EVENT_PROPERTY_CHANGE:
+                    guard let dataOpaque = event.pointee.data,
+                          let property = UnsafePointer<mpv_event_property>(OpaquePointer(dataOpaque))?.pointee else { continue }
+                    let propertyName = String(cString: property.name)
+                    switch propertyName {
+                    case MPVProperty.videoParamsSigPeak:
+                        if property.format == MPV_FORMAT_DOUBLE,
+                           let sigPeak = UnsafePointer<Double>(OpaquePointer(property.data))?.pointee {
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, let mpv = self.mpv else { return }
+                                let maxEDR = self.view.window?.windowScene?.screen.potentialEDRHeadroom ?? 1.0
+                                self.hdrAvailable = maxEDR > 1.0 && sigPeak > 1.0
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: sigPeak)
+                            }
+                        }
+                    case MPVProperty.pausedForCache, MPVProperty.pause:
+                        if property.format == MPV_FORMAT_FLAG,
+                           let flag = UnsafePointer<Int32>(OpaquePointer(property.data))?.pointee {
+                            let val = flag != 0
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, let mpv = self.mpv else { return }
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: val)
+                            }
+                        }
+                    case MPVProperty.timePos, MPVProperty.duration, MPVProperty.speed:
+                        if property.format == MPV_FORMAT_DOUBLE,
+                           let val = UnsafePointer<Double>(OpaquePointer(property.data))?.pointee {
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, let mpv = self.mpv else { return }
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: val)
+                            }
+                        }
+                    case MPVProperty.trackList:
+                        if property.format == MPV_FORMAT_STRING,
+                           let ptr = UnsafePointer<UnsafePointer<CChar>?>(OpaquePointer(property.data))?.pointee {
+                            let jsonStr = String(cString: ptr)
+                            let parsed = Self.parseTrackList(jsonStr)
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, let mpv = self.mpv else { return }
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: parsed)
+                            }
+                        }
+                    default:
+                        break
+                    }
+
+                case MPV_EVENT_SHUTDOWN:
+                    mpv_terminate_destroy(mpv)
+                    self.mpv = nil
+                    return
+
+                default:
                     break
                 }
-                
-                switch event!.pointee.event_id {
-                case MPV_EVENT_PROPERTY_CHANGE:
-                    let dataOpaquePtr = OpaquePointer(event!.pointee.data)
-                    if let property = UnsafePointer<mpv_event_property>(dataOpaquePtr)?.pointee {
-                        let propertyName = String(cString: property.name)
-                        switch propertyName {
-                        case MPVProperty.videoParamsSigPeak:
-                            if let sigPeak = UnsafePointer<Double>(OpaquePointer(property.data))?.pointee {
-                                DispatchQueue.main.async {
-                                    let maxEDRRange = self.view.window?.screen.potentialEDRHeadroom ?? 1.0
-                                    // display screen support HDR and current playing HDR video
-                                    self.hdrAvailable = maxEDRRange > 1.0 && sigPeak > 1.0
-                                    self.playDelegate?.propertyChange(mpv: self.mpv, propertyName: propertyName, data: sigPeak)
-                                }
-                            }
-                        case MPVProperty.pausedForCache:
-                            let buffering = UnsafePointer<Bool>(OpaquePointer(property.data))?.pointee ?? true
-                            DispatchQueue.main.async {
-                                self.playDelegate?.propertyChange(mpv: self.mpv, propertyName: propertyName, data: buffering)
-                            }
-                        default: break
-                        }
-                    }
-                case MPV_EVENT_SHUTDOWN:
-                    print("event: shutdown\n");
-                    mpv_terminate_destroy(mpv);
-                    mpv = nil;
-                    break;
-                case MPV_EVENT_LOG_MESSAGE:
-                    let msg = UnsafeMutablePointer<mpv_event_log_message>(OpaquePointer(event!.pointee.data))
-                    print("[\(String(cString: (msg!.pointee.prefix)!))] \(String(cString: (msg!.pointee.level)!)): \(String(cString: (msg!.pointee.text)!))", terminator: "")
-                default:
-                    let eventName = mpv_event_name(event!.pointee.event_id )
-                    print("event: \(String(cString: (eventName)!))");
-                }
-                
             }
         }
     }
-    
-    
+
+    private static func parseTrackList(_ jsonStr: String) -> ([MPVTrackItem], [MPVTrackItem]) {
+        guard let data = jsonStr.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return ([], [])
+        }
+        var audio: [MPVTrackItem] = []
+        var subs: [MPVTrackItem] = []
+
+        for entry in arr {
+            guard let id = entry["id"] as? Int,
+                  let type = entry["type"] as? String else { continue }
+            let item = MPVTrackItem(
+                id: id,
+                type: type,
+                title: (entry["title"] as? String) ?? "",
+                lang: entry["lang"] as? String,
+                codec: entry["codec"] as? String,
+                isSelected: (entry["selected"] as? Bool) ?? false,
+                isDefault: (entry["default"] as? Bool) ?? false
+            )
+            if type == "audio" { audio.append(item) }
+            else if type == "sub" { subs.append(item) }
+        }
+        return (audio, subs)
+    }
+
     private func checkError(_ status: CInt) {
         if status < 0 {
-            print("MPV API error: \(String(cString: mpv_error_string(status)))\n")
+            print("MPV API error: \(String(cString: mpv_error_string(status)))")
         }
     }
-    
 }
