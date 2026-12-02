@@ -17,6 +17,8 @@ final class LibraryStore: ObservableObject {
     private let settingsKey = "infuseipad_settings_v2"
     private var activeScopedURLs: [URL] = []
     private var widgetSyncTask: Task<Void, Never>?
+    private var pendingDeepLink: (itemId: String?, title: String?)?
+    private var deepLinkPlayTask: Task<Void, Never>?
 
     private var storeURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -63,6 +65,7 @@ final class LibraryStore: ObservableObject {
         Task {
             await prefetchCachedArtwork()
             await scanAllLocalSources()
+            attemptPendingDeepLink()
             await backfillMissingLogos()
             scheduleWidgetSync()
         }
@@ -98,21 +101,76 @@ final class LibraryStore: ObservableObject {
         scheduleWidgetSync()
     }
 
-    func scheduleWidgetSync() {
+    func scheduleWidgetSync(delayNanoseconds: UInt64 = 250_000_000) {
         widgetSyncTask?.cancel()
         let orderedEntries = prioritizedSliderEntries
         widgetSyncTask = Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if Task.isCancelled { return }
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+                if Task.isCancelled { return }
+            }
             await WidgetSyncService.sync(entries: orderedEntries)
         }
     }
 
-    func handleDeepLink(itemId: String) {
-        guard let item = items.first(where: { $0.id == itemId }) else { return }
+    func handleDeepLink(host: String? = "play", itemId: String?, fallbackTitle: String? = nil) {
+        if host == "home" {
+            pendingDeepLink = nil
+            deepLinkPlayTask?.cancel()
+            activeTab = .home
+            return
+        }
+        pendingDeepLink = (itemId, fallbackTitle)
+        attemptPendingDeepLink()
+    }
+
+    private func attemptPendingDeepLink() {
+        guard let pending = pendingDeepLink,
+              let resolved = resolveDeepLinkItem(itemId: pending.itemId, fallbackTitle: pending.title) else {
+            return
+        }
+        pendingDeepLink = nil
         activeTab = .home
-        selectedDetailItem = item
-        playItem(item)
+        selectedDetailItem = resolved
+
+        if activePlaybackItem != nil && activePlaybackItem?.id != resolved.id {
+            activePlaybackItem = nil
+        }
+
+        deepLinkPlayTask?.cancel()
+        deepLinkPlayTask = Task { @MainActor [weak self] in
+            // Allow SwiftUI's window hierarchy to attach on cold launch before presenting fullScreenCover
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let fresh = self.items.first(where: { $0.id == resolved.id }) ?? resolved
+            self.playItem(fresh)
+        }
+    }
+
+    private func resolveDeepLinkItem(itemId: String?, fallbackTitle: String?) -> MediaItem? {
+        if let itemId, !itemId.isEmpty {
+            if let exact = items.first(where: { $0.id == itemId }) {
+                return exact
+            }
+            // Handle local file container UUID drift across reinstalls/refreshes
+            if itemId.hasPrefix("local_") {
+                let rawPath = String(itemId.dropFirst("local_".count))
+                let filename = URL(fileURLWithPath: rawPath).lastPathComponent
+                if !filename.isEmpty,
+                   let matched = items.first(where: { $0.originalFilename == filename }) {
+                    return matched
+                }
+            }
+        }
+        if let title = fallbackTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            if let entryMatch = unifiedEntries.first(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+                return entryMatch.primaryItem
+            }
+            if let itemMatch = items.first(where: { ($0.seriesTitle ?? $0.title).caseInsensitiveCompare(title) == .orderedSame }) {
+                return itemMatch
+            }
+        }
+        return nil
     }
 
     private func ensureAppDocumentsSource() {

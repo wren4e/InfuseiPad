@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct InfuseiPadApp: App {
     @StateObject private var store = LibraryStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -12,13 +13,18 @@ struct InfuseiPadApp: App {
                 .onOpenURL { url in
                     if url.scheme == DimWidgetConstants.urlScheme {
                         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-                        if let itemId = comps?.queryItems?.first(where: { $0.name == "id" })?.value {
-                            store.handleDeepLink(itemId: itemId)
-                        }
+                        let itemId = comps?.queryItems?.first(where: { $0.name == "id" })?.value
+                        let title = comps?.queryItems?.first(where: { $0.name == "title" })?.value
+                        store.handleDeepLink(host: url.host, itemId: itemId, fallbackTitle: title)
                     } else {
                         Task {
                             await store.openSingleVideoFile(url, playImmediately: true)
                         }
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active || phase == .background {
+                        store.scheduleWidgetSync(delayNanoseconds: phase == .background ? 0 : 150_000_000)
                     }
                 }
         }

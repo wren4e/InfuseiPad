@@ -652,6 +652,8 @@ struct SettingsView: View {
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("Video Engine", "libmpv + Metal (MoltenVK gpu-next)")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+            infoRow("Widget App Group", DimWidgetStorage.diagnosticStatus)
+            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("Supported Formats", "MKV, MP4, MOV, AVI, HEVC, AV1, DTS, ASS/SRT")
         }
         .infuseCardSurface(cornerRadius: 14)

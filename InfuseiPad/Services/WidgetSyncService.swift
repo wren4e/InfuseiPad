@@ -50,6 +50,8 @@ enum WidgetSyncService {
                 WidgetSlideItem(
                     id: primary.id,
                     title: primary.seriesTitle ?? primary.title,
+                    originalFilename: primary.originalFilename,
+                    seriesTitle: primary.seriesTitle,
                     playButtonLabel: playLabel(for: primary),
                     progress: primary.progress,
                     backdropFilename: backdropFilename,
@@ -99,6 +101,9 @@ enum WidgetSyncService {
         }
         if let poster = item.posterURLString, let url = URL(string: poster),
            let img = await ArtworkCache.shared.image(for: url) {
+            return img
+        }
+        if let posterPath = item.posterPath, let img = ArtworkCache.shared.localImage(at: posterPath) {
             return img
         }
         return nil

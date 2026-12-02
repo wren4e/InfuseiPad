@@ -79,6 +79,15 @@ jobs:
           rm -rf Payload dist
           mkdir -p Payload dist
           cp -R "$APP_PATH" Payload/
+          PAYLOAD_APP="Payload/$(basename "$APP_PATH")"
+          if [ -d "$PAYLOAD_APP/PlugIns/DimWidget.appex" ]; then
+            codesign --force --sign "-" --entitlements "DimWidget/DimWidget.entitlements" "$PAYLOAD_APP/PlugIns/DimWidget.appex"
+            echo "DimWidget entitlements:"
+            codesign -d --entitlements :- "$PAYLOAD_APP/PlugIns/DimWidget.appex" || true
+          fi
+          codesign --force --sign "-" --entitlements "InfuseiPad/InfuseiPad.entitlements" "$PAYLOAD_APP"
+          echo "InfuseiPad entitlements:"
+          codesign -d --entitlements :- "$PAYLOAD_APP" || true
           zip -qq -r "dist/$IPA" Payload
           echo "ipa=$IPA" >> "$GITHUB_OUTPUT"
           ls -lh "dist/$IPA"

@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.8.1"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.8.2"
+    CURRENT_PROJECT_VERSION: "10"
 
 targets:
   InfuseiPad:
@@ -61,6 +61,8 @@ targets:
           - CFBundleURLName: com.sadegh.infuseipad
             CFBundleURLSchemes:
               - dim
+        ALTAppGroups:
+          - group.com.sadegh.infuseipad
         UIAppFonts:
           - Rubik-Light.ttf
           - Rubik-Regular.ttf
@@ -94,6 +96,8 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        ALTAppGroups:
+          - group.com.sadegh.infuseipad
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sadegh.infuseipad.widget

@@ -11,6 +11,7 @@ struct DimNextSlideIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         DimWidgetStorage.stepIndex(delta: 1)
+        WidgetCenter.shared.reloadTimelines(ofKind: DimWidgetConstants.widgetKind)
         return .result()
     }
 }
@@ -23,6 +24,7 @@ struct DimPrevSlideIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         DimWidgetStorage.stepIndex(delta: -1)
+        WidgetCenter.shared.reloadTimelines(ofKind: DimWidgetConstants.widgetKind)
         return .result()
     }
 }
@@ -104,9 +106,9 @@ struct DimWidgetEntryView: View {
         Group {
             if let slide = entry.slide {
                 populatedView(slide: slide)
-                    .widgetURL(DimWidgetStorage.deepLinkURL(for: slide.id))
             } else {
                 emptyView
+                    .widgetURL(URL(string: "\(DimWidgetConstants.urlScheme)://home"))
             }
         }
         .containerBackground(for: .widget) {
@@ -118,56 +120,66 @@ struct DimWidgetEntryView: View {
         let isMedium = (family == .systemMedium)
         let buttonWidth: CGFloat = isMedium ? 160 : (family == .systemExtraLarge ? 260 : 210)
         let logoMaxH: CGFloat = isMedium ? 44 : (family == .systemExtraLarge ? 82 : 66)
+        let tapURL = DimWidgetStorage.deepLinkURL(for: slide) ?? URL(string: "\(DimWidgetConstants.urlScheme)://home")!
 
         return GeometryReader { geo in
-            ZStack(alignment: .bottomLeading) {
-                backdropView(for: slide, size: geo.size)
+            ZStack(alignment: .bottomTrailing) {
+                Link(destination: tapURL) {
+                    ZStack(alignment: .bottomLeading) {
+                        backdropView(for: slide, size: geo.size)
 
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.25),
-                        .init(color: .black.opacity(0.76), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.25),
+                                .init(color: .black.opacity(0.76), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
 
-                HStack(alignment: .bottom, spacing: 12) {
-                    VStack(alignment: .center, spacing: isMedium ? 8 : 12) {
-                        logoOrTitle(for: slide, maxWidth: buttonWidth, maxHeight: logoMaxH, isMedium: isMedium)
+                        HStack(alignment: .bottom, spacing: 12) {
+                            VStack(alignment: .center, spacing: isMedium ? 8 : 12) {
+                                logoOrTitle(for: slide, maxWidth: buttonWidth, maxHeight: logoMaxH, isMedium: isMedium)
 
-                        playCapsule(label: slide.playButtonLabel, progress: slide.progress, compact: isMedium)
-                            .frame(width: buttonWidth)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if entry.totalSlides > 1 {
-                        HStack(spacing: 8) {
-                            Button(intent: DimPrevSlideIntent()) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: isMedium ? 12 : 14, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: isMedium ? 28 : 34, height: isMedium ? 28 : 34)
-                                    .background(Color.black.opacity(0.45), in: Circle())
-                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                                playCapsule(label: slide.playButtonLabel, progress: slide.progress, compact: isMedium)
+                                    .frame(width: buttonWidth)
                             }
-                            .buttonStyle(.plain)
 
-                            Button(intent: DimNextSlideIntent()) {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: isMedium ? 12 : 14, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: isMedium ? 28 : 34, height: isMedium ? 28 : 34)
-                                    .background(Color.black.opacity(0.45), in: Circle())
-                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
-                            }
-                            .buttonStyle(.plain)
+                            Spacer(minLength: entry.totalSlides > 1 ? (isMedium ? 76 : 92) : 8)
                         }
+                        .padding(.horizontal, isMedium ? 14 : 20)
+                        .padding(.bottom, isMedium ? 14 : 20)
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, isMedium ? 14 : 20)
-                .padding(.bottom, isMedium ? 14 : 20)
+                .buttonStyle(.plain)
+
+                if entry.totalSlides > 1 {
+                    HStack(spacing: 8) {
+                        Button(intent: DimPrevSlideIntent()) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: isMedium ? 12 : 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: isMedium ? 28 : 34, height: isMedium ? 28 : 34)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(intent: DimNextSlideIntent()) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: isMedium ? 12 : 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: isMedium ? 28 : 34, height: isMedium ? 28 : 34)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.trailing, isMedium ? 14 : 20)
+                    .padding(.bottom, isMedium ? 14 : 20)
+                }
             }
         }
     }
@@ -256,9 +268,12 @@ struct DimWidgetEntryView: View {
                 Text("dim")
                     .font(.system(size: 32, weight: .black))
                     .foregroundStyle(.white)
-                Text("Open Dim to load your library slider")
+                Text(DimWidgetStorage.containerURL != nil
+                     ? "Open Dim to load your library slider"
+                     : "Open Dim · Shared App Group not available")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.65))
+                    .multilineTextAlignment(.center)
             }
             .padding()
         }
