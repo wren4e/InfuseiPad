@@ -86,7 +86,7 @@ struct InfuseGlassContainer<Content: View>: View {
 
 extension View {
     @ViewBuilder
-    func infuseGlass<S: Shape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+    func infuseGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
             if let tint {
                 if interactive {
