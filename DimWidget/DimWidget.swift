@@ -83,7 +83,7 @@ struct DimTimelineProvider: TimelineProvider {
 
         for step in 0..<steps {
             let idx = (baseIdx + step) % slides.count
-            let entryDate = now.addingTimeInterval(TimeInterval(step * 600))
+            let entryDate = now.addingTimeInterval(TimeInterval(step * 300))
             entries.append(
                 DimTimelineEntry(
                     date: entryDate,
@@ -120,40 +120,52 @@ struct DimWidgetEntryView: View {
         let isMedium = (family == .systemMedium)
         let buttonWidth: CGFloat = isMedium ? 160 : (family == .systemExtraLarge ? 260 : 210)
         let logoMaxH: CGFloat = isMedium ? 44 : (family == .systemExtraLarge ? 82 : 66)
-        let tapURL = DimWidgetStorage.deepLinkURL(for: slide) ?? URL(string: "\(DimWidgetConstants.urlScheme)://home")!
+        let edgePad: CGFloat = isMedium ? 14 : 20
+        let playButtonHeight: CGFloat = isMedium ? 32 : 40
+        let homeFallback = URL(string: "\(DimWidgetConstants.urlScheme)://home")!
+        let detailURL = DimWidgetStorage.deepLinkURL(for: slide, action: "detail") ?? homeFallback
+        let playURL = DimWidgetStorage.deepLinkURL(for: slide, action: "play") ?? detailURL
 
         return GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
-                Link(destination: tapURL) {
-                    ZStack(alignment: .bottomLeading) {
-                        backdropView(for: slide, size: geo.size)
+                ZStack(alignment: .bottomLeading) {
+                    // Tapping the artwork / backdrop / title opens the movie's detail page without auto-playing
+                    Link(destination: detailURL) {
+                        ZStack(alignment: .bottomLeading) {
+                            backdropView(for: slide, size: geo.size)
 
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.25),
-                                .init(color: .black.opacity(0.76), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.25),
+                                    .init(color: .black.opacity(0.76), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
 
-                        HStack(alignment: .bottom, spacing: 12) {
                             VStack(alignment: .center, spacing: isMedium ? 8 : 12) {
                                 logoOrTitle(for: slide, maxWidth: buttonWidth, maxHeight: logoMaxH, isMedium: isMedium)
 
-                                playCapsule(label: slide.playButtonLabel, progress: slide.progress, compact: isMedium)
-                                    .frame(width: buttonWidth)
+                                Color.clear
+                                    .frame(width: buttonWidth, height: playButtonHeight)
                             }
-
-                            Spacer(minLength: entry.totalSlides > 1 ? (isMedium ? 76 : 92) : 8)
+                            .padding(.leading, edgePad)
+                            .padding(.bottom, edgePad)
                         }
-                        .padding(.horizontal, isMedium ? 14 : 20)
-                        .padding(.bottom, isMedium ? 14 : 20)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .contentShape(Rectangle())
                     }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    // Tapping specifically the Play / Resume capsule starts playback
+                    Link(destination: playURL) {
+                        playCapsule(label: slide.playButtonLabel, progress: slide.progress, compact: isMedium)
+                            .frame(width: buttonWidth)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, edgePad)
+                    .padding(.bottom, edgePad)
                 }
-                .buttonStyle(.plain)
 
                 if entry.totalSlides > 1 {
                     HStack(spacing: 8) {
@@ -177,8 +189,8 @@ struct DimWidgetEntryView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.trailing, isMedium ? 14 : 20)
-                    .padding(.bottom, isMedium ? 14 : 20)
+                    .padding(.trailing, edgePad)
+                    .padding(.bottom, edgePad)
                 }
             }
         }

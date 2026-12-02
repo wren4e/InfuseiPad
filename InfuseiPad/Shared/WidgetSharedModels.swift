@@ -250,10 +250,10 @@ enum DimWidgetStorage {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    static func deepLinkURL(for slide: WidgetSlideItem) -> URL? {
+    static func deepLinkURL(for slide: WidgetSlideItem, action: String = "detail") -> URL? {
         var comps = URLComponents()
         comps.scheme = DimWidgetConstants.urlScheme
-        comps.host = "play"
+        comps.host = action
         comps.queryItems = [
             URLQueryItem(name: "id", value: slide.id),
             URLQueryItem(name: "title", value: slide.title)

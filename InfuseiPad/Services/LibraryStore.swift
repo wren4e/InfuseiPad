@@ -17,7 +17,7 @@ final class LibraryStore: ObservableObject {
     private let settingsKey = "infuseipad_settings_v2"
     private var activeScopedURLs: [URL] = []
     private var widgetSyncTask: Task<Void, Never>?
-    private var pendingDeepLink: (itemId: String?, title: String?)?
+    private var pendingDeepLink: (host: String, itemId: String?, title: String?)?
     private var deepLinkPlayTask: Task<Void, Never>?
 
     private var storeURL: URL {
@@ -113,14 +113,17 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func handleDeepLink(host: String? = "play", itemId: String?, fallbackTitle: String? = nil) {
-        if host == "home" {
+    func handleDeepLink(host: String? = "detail", itemId: String?, fallbackTitle: String? = nil) {
+        let normalizedHost = (host?.isEmpty == false ? host! : "detail").lowercased()
+        if normalizedHost == "home" {
             pendingDeepLink = nil
             deepLinkPlayTask?.cancel()
+            activePlaybackItem = nil
+            selectedDetailItem = nil
             activeTab = .home
             return
         }
-        pendingDeepLink = (itemId, fallbackTitle)
+        pendingDeepLink = (normalizedHost, itemId, fallbackTitle)
         attemptPendingDeepLink()
     }
 
@@ -130,14 +133,19 @@ final class LibraryStore: ObservableObject {
             return
         }
         pendingDeepLink = nil
+        deepLinkPlayTask?.cancel()
         activeTab = .home
         selectedDetailItem = resolved
+
+        guard pending.host == "play" else {
+            activePlaybackItem = nil
+            return
+        }
 
         if activePlaybackItem != nil && activePlaybackItem?.id != resolved.id {
             activePlaybackItem = nil
         }
 
-        deepLinkPlayTask?.cancel()
         deepLinkPlayTask = Task { @MainActor [weak self] in
             // Allow SwiftUI's window hierarchy to attach on cold launch before presenting fullScreenCover
             try? await Task.sleep(nanoseconds: 250_000_000)
