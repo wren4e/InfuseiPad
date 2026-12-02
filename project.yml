@@ -88,6 +88,12 @@ targets:
       - path: InfuseiPad/Shared/WidgetSharedModels.swift
     info:
       path: DimWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "Dim"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sadegh.infuseipad.widget
