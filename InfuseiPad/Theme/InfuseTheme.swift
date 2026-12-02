@@ -298,7 +298,7 @@ struct InfuseBackButton: View {
     }
 }
 
-/// Interactive left-edge swipe-right gesture for navigating back across app menus.
+/// Interactive left-edge swipe-right gesture for navigating back without scrolling underlying content.
 struct InfuseBackSwipeModifier: ViewModifier {
     let isEnabled: Bool
     let interactiveSlide: Bool
@@ -310,46 +310,44 @@ struct InfuseBackSwipeModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .offset(x: interactiveSlide ? dragOffsetX : 0)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20, coordinateSpace: .global)
-                    .onChanged { value in
-                        guard isEnabled,
-                              value.startLocation.x <= edgeThreshold,
-                              value.translation.width > 0,
-                              abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
-                            return
-                        }
-                        if interactiveSlide {
-                            dragOffsetX = value.translation.width
-                        }
-                    }
-                    .onEnded { value in
-                        guard isEnabled,
-                              value.startLocation.x <= edgeThreshold,
-                              value.translation.width > 0,
-                              abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
-                            if interactiveSlide && dragOffsetX != 0 {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    dragOffsetX = 0
+            .overlay(alignment: .leading) {
+                if isEnabled {
+                    Color.clear
+                        .frame(width: edgeThreshold)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                                .onChanged { value in
+                                    guard value.translation.width > 0,
+                                          abs(value.translation.width) > abs(value.translation.height) * 0.9 else {
+                                        return
+                                    }
+                                    if interactiveSlide {
+                                        dragOffsetX = value.translation.width
+                                    }
                                 }
-                            }
-                            return
-                        }
-                        let shouldDismiss = value.translation.width > 95 || value.predictedEndTranslation.width > 180
-                        if shouldDismiss {
-                            if interactiveSlide {
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    dragOffsetX = 0
+                                .onEnded { value in
+                                    let isRightSwipe = value.translation.width > 0
+                                        && abs(value.translation.width) > abs(value.translation.height) * 0.9
+                                    let shouldDismiss = isRightSwipe
+                                        && (value.translation.width > 80 || value.predictedEndTranslation.width > 160)
+                                    if shouldDismiss {
+                                        if interactiveSlide {
+                                            withAnimation(.easeOut(duration: 0.16)) {
+                                                dragOffsetX = 0
+                                            }
+                                        }
+                                        onBack()
+                                    } else if interactiveSlide {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                            dragOffsetX = 0
+                                        }
+                                    }
                                 }
-                            }
-                            onBack()
-                        } else if interactiveSlide {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                dragOffsetX = 0
-                            }
-                        }
-                    }
-            )
+                        )
+                }
+            }
     }
 }
 
@@ -357,7 +355,7 @@ extension View {
     func infuseBackSwipe(
         isEnabled: Bool = true,
         interactiveSlide: Bool = false,
-        edgeThreshold: CGFloat = 56,
+        edgeThreshold: CGFloat = 26,
         onBack: @escaping () -> Void
     ) -> some View {
         modifier(

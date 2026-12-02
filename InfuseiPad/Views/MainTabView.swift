@@ -8,7 +8,6 @@ struct MainTabView: View {
     @State private var dragX: CGFloat? = nil
     @State private var hoveredTab: AppTab? = nil
     @State private var selectionFeedback = UISelectionFeedbackGenerator()
-    @Namespace private var glassNamespace
 
     private let tabs: [(tab: AppTab, icon: String, label: String)] = [
         (.home, "play.fill", "Home"),
@@ -30,9 +29,7 @@ struct MainTabView: View {
                 case .home:
                     HomeView { filter in
                         browseFilter = filter
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.activeTab = .search
-                        }
+                        store.activeTab = .search
                     }
                 case .search:
                     SearchBrowseView(selectedFilter: $browseFilter)
@@ -71,18 +68,7 @@ struct MainTabView: View {
         }
     }
 
-    @ViewBuilder
     private var floatingTabBar: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: slotSpacing) {
-                tabBarCore
-            }
-        } else {
-            tabBarCore
-        }
-    }
-
-    private var tabBarCore: some View {
         let totalTrackWidth = CGFloat(tabs.count) * slotWidth + CGFloat(tabs.count - 1) * slotSpacing
         let activeIdx = tabs.firstIndex(where: { $0.tab == store.activeTab }) ?? 0
         let step = slotWidth + slotSpacing
@@ -92,15 +78,33 @@ struct MainTabView: View {
         let isDragging = dragX != nil
 
         return ZStack {
-            // Native-style Liquid Glass selection lens that tracks finger smoothly and snaps with spring physics
-            slidingLens(isDragging: isDragging)
+            // Crisp translucent selection pill strictly BEHIND foreground icons (never wrapping icons in .glassEffect)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDragging ? 0.30 : 0.20),
+                            Color.white.opacity(isDragging ? 0.16 : 0.11)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            Color.white.opacity(isDragging ? 0.50 : 0.16),
+                            lineWidth: isDragging ? 1.0 : 0.65
+                        )
+                )
                 .frame(
-                    width: isDragging ? slotWidth + 14 : slotWidth,
+                    width: isDragging ? slotWidth + 12 : slotWidth,
                     height: isDragging ? slotHeight + 6 : slotHeight
                 )
+                .shadow(color: Color.white.opacity(isDragging ? 0.18 : 0.0), radius: 10)
                 .offset(x: pillX - totalTrackWidth / 2)
-                .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.78), value: pillX)
-                .animation(.spring(response: 0.26, dampingFraction: 0.74), value: isDragging)
+                .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.80), value: pillX)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
 
             HStack(spacing: slotSpacing) {
                 ForEach(tabs, id: \.tab) { entry in
@@ -112,11 +116,11 @@ struct MainTabView: View {
                         Text(entry.label)
                             .font(.system(size: 10.5, weight: highlighted ? .semibold : .medium))
                     }
-                    .foregroundStyle(highlighted ? InfuseTheme.orange : Color.white.opacity(0.86))
+                    .foregroundStyle(highlighted ? InfuseTheme.orange : Color.white.opacity(0.92))
                     .scaleEffect(magnified ? 1.12 : 1.0)
                     .frame(width: slotWidth, height: slotHeight)
                     .contentShape(Rectangle())
-                    .animation(.spring(response: 0.22, dampingFraction: 0.75), value: magnified)
+                    .animation(.spring(response: 0.20, dampingFraction: 0.76), value: magnified)
                 }
             }
         }
@@ -144,8 +148,8 @@ struct MainTabView: View {
                     let clamped = min(max(slotWidth / 2, value.location.x), totalTrackWidth - slotWidth / 2)
                     let idx = min(tabs.count - 1, max(0, Int(floor((clamped + slotSpacing / 2) / step))))
                     let target = tabs[idx].tab
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                        store.activeTab = target
+                    store.activeTab = target
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                         dragX = nil
                         hoveredTab = nil
                     }
@@ -154,33 +158,8 @@ struct MainTabView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .infuseGlass(in: Capsule(), interactive: true)
-        .scaleEffect(isDragging ? 1.025 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.75), value: isDragging)
-    }
-
-    @ViewBuilder
-    private func slidingLens(isDragging: Bool) -> some View {
-        if #available(iOS 26.0, *) {
-            Capsule()
-                .fill(Color.white.opacity(isDragging ? 0.14 : 0.12))
-                .glassEffect(
-                    isDragging ? .clear.tint(Color.white.opacity(0.18)).interactive() : .regular.tint(Color.white.opacity(0.08)),
-                    in: Capsule()
-                )
-                .glassEffectID("ActiveTabLens", in: glassNamespace)
-                .shadow(color: Color.white.opacity(isDragging ? 0.18 : 0.0), radius: 10)
-        } else {
-            Capsule()
-                .fill(Color.white.opacity(isDragging ? 0.24 : 0.16))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            Color.white.opacity(isDragging ? 0.45 : 0.12),
-                            lineWidth: 0.9
-                        )
-                )
-                .shadow(color: Color.white.opacity(isDragging ? 0.16 : 0.0), radius: 10)
-        }
+        .scaleEffect(isDragging ? 1.02 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
     }
 
     private func rubberBandX(_ rawX: CGFloat?, trackWidth: CGFloat) -> CGFloat? {

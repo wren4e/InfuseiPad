@@ -10,8 +10,15 @@ struct InfuseiPadApp: App {
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .onOpenURL { url in
-                    Task {
-                        await store.openSingleVideoFile(url, playImmediately: true)
+                    if url.scheme == DimWidgetConstants.urlScheme {
+                        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                        if let itemId = comps?.queryItems?.first(where: { $0.name == "id" })?.value {
+                            store.handleDeepLink(itemId: itemId)
+                        }
+                    } else {
+                        Task {
+                            await store.openSingleVideoFile(url, playImmediately: true)
+                        }
                     }
                 }
         }

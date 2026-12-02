@@ -56,7 +56,7 @@ struct HomeView: View {
         if !resolved.isEmpty {
             return resolved
         }
-        return Array(store.unifiedEntries.prefix(8))
+        return store.prioritizedSliderEntries
     }
 
     private var activeSliderEntry: LibraryEntry? {
@@ -333,28 +333,11 @@ struct HomeView: View {
     }
 
     private func syncSliderPoolIfNeeded(forceReshuffle: Bool) {
-        let allIDs = store.unifiedEntries.map(\.id)
-        if allIDs.isEmpty {
-            sliderEntryIDs = []
-            currentSlideIndex = 0
-            return
-        }
-        let existingSet = Set(allIDs)
-        let kept = sliderEntryIDs.filter { existingSet.contains($0) }
-        if forceReshuffle || kept.isEmpty {
-            sliderEntryIDs = Array(allIDs.shuffled().prefix(8))
+        let ordered = store.orderedSliderIDs(existingOrder: sliderEntryIDs, forceReshuffle: forceReshuffle)
+        sliderEntryIDs = ordered
+        if ordered.isEmpty || forceReshuffle || currentSlideIndex >= ordered.count {
             currentSlideIndex = 0
             lastSlideInteraction = Date()
-        } else {
-            var updated = kept
-            if updated.count < 8 {
-                let missing = allIDs.filter { !updated.contains($0) }.shuffled()
-                updated.append(contentsOf: missing.prefix(8 - updated.count))
-            }
-            sliderEntryIDs = updated
-            if currentSlideIndex >= sliderEntryIDs.count {
-                currentSlideIndex = 0
-            }
         }
     }
 

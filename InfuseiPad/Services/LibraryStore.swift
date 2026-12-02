@@ -16,6 +16,7 @@ final class LibraryStore: ObservableObject {
 
     private let settingsKey = "infuseipad_settings_v2"
     private var activeScopedURLs: [URL] = []
+    private var widgetSyncTask: Task<Void, Never>?
 
     private var storeURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -58,10 +59,12 @@ final class LibraryStore: ObservableObject {
         loadSettings()
         loadState()
         ensureAppDocumentsSource()
+        scheduleWidgetSync()
         Task {
             await prefetchCachedArtwork()
             await scanAllLocalSources()
             await backfillMissingLogos()
+            scheduleWidgetSync()
         }
     }
 
@@ -92,6 +95,24 @@ final class LibraryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: storeURL, options: .atomic)
         }
+        scheduleWidgetSync()
+    }
+
+    func scheduleWidgetSync() {
+        widgetSyncTask?.cancel()
+        let orderedEntries = prioritizedSliderEntries
+        widgetSyncTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            await WidgetSyncService.sync(entries: orderedEntries)
+        }
+    }
+
+    func handleDeepLink(itemId: String) {
+        guard let item = items.first(where: { $0.id == itemId }) else { return }
+        activeTab = .home
+        selectedDetailItem = item
+        playItem(item)
     }
 
     private func ensureAppDocumentsSource() {
@@ -110,6 +131,44 @@ final class LibraryStore: ObservableObject {
     // MARK: - Unified Entries (Groups TV series episodes into ONE card!)
     var unifiedEntries: [LibraryEntry] {
         buildUnifiedEntries(from: items)
+    }
+
+    /// All movies and series with items added within the last 3 days prioritized first.
+    var prioritizedSliderEntries: [LibraryEntry] {
+        let cutoff = Date().addingTimeInterval(-3 * 24 * 60 * 60)
+        let all = unifiedEntries
+        let recent = all.filter { $0.dateAdded >= cutoff }.sorted { $0.dateAdded > $1.dateAdded }
+        let older = all.filter { $0.dateAdded < cutoff }
+        return recent + older
+    }
+
+    func orderedSliderIDs(existingOrder: [String], forceReshuffle: Bool) -> [String] {
+        let cutoff = Date().addingTimeInterval(-3 * 24 * 60 * 60)
+        let all = unifiedEntries
+        guard !all.isEmpty else { return [] }
+
+        let recentIDs = all
+            .filter { $0.dateAdded >= cutoff }
+            .sorted { $0.dateAdded > $1.dateAdded }
+            .map(\.id)
+        let recentSet = Set(recentIDs)
+
+        let olderIDs = all
+            .filter { !recentSet.contains($0.id) }
+            .map(\.id)
+        let olderSet = Set(olderIDs)
+
+        let orderedOlder: [String]
+        if forceReshuffle || existingOrder.isEmpty {
+            orderedOlder = olderIDs.shuffled()
+        } else {
+            let keptOlder = existingOrder.filter { olderSet.contains($0) }
+            let keptSet = Set(keptOlder)
+            let newOlder = olderIDs.filter { !keptSet.contains($0) }.shuffled()
+            orderedOlder = keptOlder + newOlder
+        }
+
+        return recentIDs + orderedOlder
     }
 
     func buildUnifiedEntries(from sourceItems: [MediaItem]) -> [LibraryEntry] {
