@@ -11,6 +11,11 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         mpv.initialStartTime = coordinator.initialStartTime
         mpv.initialSpeed = coordinator.initialSpeed
         mpv.initialSubtitleScale = coordinator.initialSubtitleScale
+        mpv.initialSubtitleFont = coordinator.initialSubtitleFont
+        mpv.initialSubtitleColorHex = coordinator.initialSubtitleColorHex
+        mpv.initialSubtitleShadowOffset = coordinator.initialSubtitleShadowOffset
+        mpv.initialSubtitleBorderSize = coordinator.initialSubtitleBorderSize
+        mpv.initialSubtitlePosition = coordinator.initialSubtitlePosition
         mpv.preferredLanguages = coordinator.preferredLanguages
         mpv.hardwareDecoding = coordinator.hardwareDecoding
 
@@ -48,6 +53,11 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
         var initialStartTime: Double = 0
         var initialSpeed: Double = 1.0
         var initialSubtitleScale: Double = 1.0
+        var initialSubtitleFont: String = "Geeza Pro"
+        var initialSubtitleColorHex: String = "#FFFFFF"
+        var initialSubtitleShadowOffset: Double = 1.5
+        var initialSubtitleBorderSize: Double = 2.0
+        var initialSubtitlePosition: Int = 95
         var preferredLanguages: String = "fa,en"
         var hardwareDecoding: Bool = true
         var onPropertyChange: ((MPVMetalViewController, String, Any?) -> Void)?
@@ -94,8 +104,15 @@ struct MPVMetalPlayerView: UIViewControllerRepresentable {
             player?.addSubtitle(url: url)
         }
 
-        func setSubtitleScale(_ scale: Double) {
-            player?.setSubtitleScale(scale)
+        func applySubtitleSettings(_ settings: AppSettings) {
+            player?.applySubtitleStyle(
+                scale: settings.subtitleScale,
+                font: settings.subtitleFont,
+                colorHex: settings.subtitleColorHex,
+                shadowOffset: settings.subtitleShadowOffset,
+                borderSize: settings.subtitleBorderSize,
+                position: settings.subtitlePosition
+            )
         }
 
         func setAspectMode(_ mode: AspectRatioMode) {

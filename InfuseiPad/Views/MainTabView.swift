@@ -8,7 +8,6 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             InfuseTheme.oledBlack.ignoresSafeArea()
 
-            // Active Tab Content
             Group {
                 switch store.activeTab {
                 case .home:
@@ -28,7 +27,6 @@ struct MainTabView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Floating Frosted Bottom Pill Tab Bar (exact match to Infuse 8 iPadOS)
             if store.selectedDetailItem == nil {
                 floatingTabBar
                     .padding(.bottom, 18)
@@ -57,21 +55,17 @@ struct MainTabView: View {
     }
 
     private var floatingTabBar: some View {
-        HStack(spacing: 8) {
-            tabButton(.home, icon: "play.fill")
-            tabButton(.search, icon: "magnifyingglass")
-            tabButton(.files, icon: "folder")
-            tabButton(.settings, icon: "gearshape")
+        InfuseGlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                tabButton(.home, icon: "play.fill")
+                tabButton(.search, icon: "magnifyingglass")
+                tabButton(.files, icon: "folder")
+                tabButton(.settings, icon: "gearshape")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .infuseGlass(in: Capsule(), interactive: true)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Color.black.opacity(0.45), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-        )
-        .shadow(color: .black.opacity(0.55), radius: 22, y: 8)
     }
 
     private func tabButton(_ tab: AppTab, icon: String) -> some View {
@@ -83,12 +77,12 @@ struct MainTabView: View {
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? InfuseTheme.orange : Color.white.opacity(0.85))
+                .foregroundStyle(isActive ? InfuseTheme.orange : Color.white.opacity(0.88))
                 .frame(width: 58, height: 40)
                 .background(
                     Group {
                         if isActive {
-                            Capsule().fill(Color.white.opacity(0.14))
+                            Capsule().fill(Color.white.opacity(0.16))
                         }
                     }
                 )

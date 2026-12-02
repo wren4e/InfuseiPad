@@ -143,7 +143,7 @@ struct SearchBrowseView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
-                            .background(InfuseTheme.surfaceCard, in: Circle())
+                            .infuseGlass(in: Circle(), interactive: true)
                     }
                 } else {
                     Spacer().frame(width: 38)
@@ -168,7 +168,7 @@ struct SearchBrowseView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(InfuseTheme.surfaceCard, in: Capsule())
+                .infuseGlass(in: Capsule(), interactive: true)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)

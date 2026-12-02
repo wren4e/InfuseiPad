@@ -84,14 +84,13 @@ struct PlayerView: View {
                     }
                     .gesture(playerDragGesture(size: geo.size))
 
-                // Buffering Spinner
                 if coordinator.isBuffering {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(1.4)
                 }
 
-                // Transient Gesture Feedback Pill
+                // Liquid Glass Transient Gesture Feedback Pill
                 if let text = gestureOverlayText, let icon = gestureOverlayIcon {
                     HStack(spacing: 10) {
                         Image(systemName: icon)
@@ -103,11 +102,10 @@ struct PlayerView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7))
+                    .infuseGlass(in: Capsule())
                 }
 
-                // Frosted Glass Controls HUD (matching blog-player.jpg)
+                // Liquid Glass Controls HUD
                 if showControls {
                     controlsOverlay(width: geo.size.width)
                         .transition(.opacity)
@@ -123,6 +121,9 @@ struct PlayerView: View {
                 lastSavedAt = Date()
                 store.updateProgress(itemId: item.id, position: newPos, duration: effectiveDuration)
             }
+        }
+        .onChange(of: store.settings) { _, updated in
+            coordinator.applySubtitleSettings(updated)
         }
         .onDisappear {
             hideWorkItem?.cancel()
@@ -148,6 +149,11 @@ struct PlayerView: View {
         coordinator.initialStartTime = store.settings.autoResume && item.isInProgress ? item.watchedSeconds : 0
         coordinator.initialSpeed = store.settings.defaultSpeed
         coordinator.initialSubtitleScale = store.settings.subtitleScale
+        coordinator.initialSubtitleFont = store.settings.subtitleFont
+        coordinator.initialSubtitleColorHex = store.settings.subtitleColorHex
+        coordinator.initialSubtitleShadowOffset = store.settings.subtitleShadowOffset
+        coordinator.initialSubtitleBorderSize = store.settings.subtitleBorderSize
+        coordinator.initialSubtitlePosition = store.settings.subtitlePosition
         coordinator.preferredLanguages = store.settings.preferredLanguage
         coordinator.hardwareDecoding = store.settings.hardwareDecoding
         return coordinator
@@ -156,32 +162,32 @@ struct PlayerView: View {
     // MARK: - Controls Overlay
     private func controlsOverlay(width: CGFloat) -> some View {
         ZStack {
-            // Subtle top & bottom gradient scrims
             VStack {
-                LinearGradient(colors: [Color.black.opacity(0.65), .clear], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [Color.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: 110)
                 Spacer()
-                LinearGradient(colors: [.clear, Color.black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 220)
+                LinearGradient(colors: [.clear, Color.black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 230)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
+            InfuseGlassContainer(spacing: 14) {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
 
-                // Floating Frosted Popover Menu above bottom icons
-                if let pop = activePopover {
-                    HStack {
-                        Spacer()
-                        popoverCard(for: pop)
-                            .padding(.trailing, 28)
-                            .padding(.bottom, 10)
+                    if let pop = activePopover {
+                        HStack {
+                            Spacer()
+                            popoverCard(for: pop)
+                                .padding(.trailing, 28)
+                                .padding(.bottom, 12)
+                        }
                     }
-                }
 
-                bottomHUD(width: width)
+                    bottomHUD(width: width)
+                }
             }
         }
     }
@@ -192,14 +198,12 @@ struct PlayerView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                    .frame(width: 44, height: 44)
+                    .infuseGlass(in: Circle(), interactive: true)
             }
 
             Spacer()
 
-            // Speed & Aspect Pills
             HStack(spacing: 10) {
                 Menu {
                     ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
@@ -218,10 +222,9 @@ struct PlayerView: View {
                     Text(String(format: "%.2g×", coordinator.speed))
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.6))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .infuseGlass(in: Capsule(), interactive: true)
                 }
 
                 Button {
@@ -237,10 +240,9 @@ struct PlayerView: View {
                     }
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.6))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .infuseGlass(in: Capsule(), interactive: true)
                 }
             }
         }
@@ -249,8 +251,8 @@ struct PlayerView: View {
     }
 
     private func bottomHUD(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Tier 1: Title on Left + Subtitles / Audio / Info buttons on Right
+        let hudWidth = max(240, width - 56)
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.seriesTitle ?? item.title)
@@ -260,7 +262,7 @@ struct PlayerView: View {
                     if item.mediaType == .episode || item.resolutionBadge != nil {
                         Text(item.subtitleLine)
                             .font(.system(size: 13))
-                            .foregroundStyle(Color.white.opacity(0.72))
+                            .foregroundStyle(Color.white.opacity(0.76))
                             .lineLimit(1)
                     }
                 }
@@ -280,22 +282,20 @@ struct PlayerView: View {
                 }
             }
 
-            // Tier 2: Sleek Translucent Seekbar + Timestamps
             VStack(spacing: 6) {
-                seekBar(totalWidth: max(200, width - 56))
+                seekBar(totalWidth: max(180, hudWidth - 40))
                 HStack {
                     Text(formatTime(effectiveTime))
                         .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(Color.white.opacity(0.85))
                     Spacer()
                     let remaining = max(0, effectiveDuration - effectiveTime)
                     Text("-\(formatTime(remaining))")
                         .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(Color.white.opacity(0.85))
                 }
             }
 
-            // Tier 3: Transport Controls
             HStack(spacing: 34) {
                 Spacer()
                 Button {
@@ -330,8 +330,11 @@ struct PlayerView: View {
                 Spacer()
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .infuseGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(.horizontal, 28)
-        .padding(.bottom, 26)
+        .padding(.bottom, 22)
     }
 
     private func seekBar(totalWidth: CGFloat) -> some View {
@@ -344,10 +347,9 @@ struct PlayerView: View {
                 .frame(height: isScrubbing ? 8 : 5)
 
             Capsule()
-                .fill(Color.white.opacity(0.88))
+                .fill(Color.white.opacity(0.92))
                 .frame(width: max(0, ratio * totalWidth), height: isScrubbing ? 8 : 5)
 
-            // Crisp vertical playhead tick matching blog-player.jpg
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.white)
                 .frame(width: 3, height: isScrubbing ? 18 : 13)
@@ -373,14 +375,14 @@ struct PlayerView: View {
         )
     }
 
-    // MARK: - Frosted Popover (Audio / Subtitles / Info) matching blog-player.jpg
+    // MARK: - Liquid Glass Popover (Audio / Subtitles / Info)
     private func popoverCard(for pop: ActivePopover) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             switch pop {
             case .audio:
                 Text("AUDIO TRACKS")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.6))
+                    .foregroundStyle(Color.white.opacity(0.62))
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
 
@@ -401,7 +403,7 @@ struct PlayerView: View {
             case .subtitles:
                 Text("SUBTITLES")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.6))
+                    .foregroundStyle(Color.white.opacity(0.62))
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
 
@@ -416,7 +418,62 @@ struct PlayerView: View {
                     }
                 }
 
-                Divider().background(Color.white.opacity(0.15)).padding(.horizontal, 10)
+                Divider().background(Color.white.opacity(0.16)).padding(.horizontal, 10)
+
+                // Quick Size & Position Controls
+                VStack(spacing: 8) {
+                    HStack {
+                        Text("Size")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Spacer()
+                        Button("-") {
+                            store.settings.subtitleScale = max(0.5, (store.settings.subtitleScale - 0.1).rounded(to: 1))
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        Text(String(format: "%.1f×", store.settings.subtitleScale))
+                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                            .frame(width: 40)
+                        Button("+") {
+                            store.settings.subtitleScale = min(2.5, (store.settings.subtitleScale + 0.1).rounded(to: 1))
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .foregroundStyle(.white)
+
+                    HStack {
+                        Text("Position")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Spacer()
+                        Button("↑") {
+                            store.settings.subtitlePosition = max(50, store.settings.subtitlePosition - 3)
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        Text("\(store.settings.subtitlePosition)%")
+                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                            .frame(width: 40)
+                        Button("↓") {
+                            store.settings.subtitlePosition = min(100, store.settings.subtitlePosition + 3)
+                            store.saveSettings()
+                        }
+                        .frame(width: 28, height: 24)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+
+                Divider().background(Color.white.opacity(0.16)).padding(.horizontal, 10)
 
                 Button {
                     showSubImporter = true
@@ -436,7 +493,7 @@ struct PlayerView: View {
             case .info:
                 Text("MEDIA INFO")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.6))
+                    .foregroundStyle(Color.white.opacity(0.62))
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
 
@@ -457,14 +514,8 @@ struct PlayerView: View {
             }
         }
         .padding(.bottom, 6)
-        .frame(width: 320)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
+        .frame(width: 330)
+        .infuseGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func popoverTrackRow(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -494,8 +545,8 @@ struct PlayerView: View {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(active ? InfuseTheme.orange : .white)
-                .frame(width: 40, height: 40)
-                .background(active ? Color.white.opacity(0.22) : Color.white.opacity(0.12), in: Circle())
+                .frame(width: 42, height: 42)
+                .infuseGlass(in: Circle(), interactive: true, tint: active ? InfuseTheme.orange.opacity(0.28) : nil)
         }
         .buttonStyle(.plain)
     }
@@ -619,5 +670,12 @@ struct PlayerView: View {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+private extension Double {
+    func rounded(to places: Int) -> Double {
+        let divisor = pow(10.0, Double(places))
+        return (self * divisor).rounded() / divisor
     }
 }

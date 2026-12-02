@@ -42,46 +42,46 @@ struct MediaDetailView: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            // Floating Top Circles (< Back & ... More)
-            HStack {
-                Button {
-                    onBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
-                }
+            // Floating Top Liquid Glass Circles (< Back & ... More)
+            InfuseGlassContainer(spacing: 16) {
+                HStack {
+                    Button {
+                        onBack()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .infuseGlass(in: Circle(), interactive: true)
+                    }
 
-                Spacer()
+                    Spacer()
 
-                Menu {
-                    Button {
-                        store.toggleWatched(currentItem.id)
+                    Menu {
+                        Button {
+                            store.toggleWatched(currentItem.id)
+                        } label: {
+                            Label(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                                  systemImage: currentItem.isWatched ? "eye.slash" : "eye")
+                        }
+                        Button {
+                            store.toggleFavorite(currentItem.id)
+                        } label: {
+                            Label(currentItem.isFavorite ? "Remove Favorite" : "Add to Favorites",
+                                  systemImage: currentItem.isFavorite ? "star.slash" : "star")
+                        }
+                        Button {
+                            Task { await store.enrichItemMetadata(itemId: currentItem.id) }
+                        } label: {
+                            Label("Refresh Metadata", systemImage: "arrow.clockwise")
+                        }
                     } label: {
-                        Label(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                              systemImage: currentItem.isWatched ? "eye.slash" : "eye")
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .infuseGlass(in: Circle(), interactive: true)
                     }
-                    Button {
-                        store.toggleFavorite(currentItem.id)
-                    } label: {
-                        Label(currentItem.isFavorite ? "Remove Favorite" : "Add to Favorites",
-                              systemImage: currentItem.isFavorite ? "star.slash" : "star")
-                    }
-                    Button {
-                        Task { await store.enrichItemMetadata(itemId: currentItem.id) }
-                    } label: {
-                        Label("Refresh Metadata", systemImage: "arrow.clockwise")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
                 }
             }
             .padding(.horizontal, 26)
@@ -411,8 +411,7 @@ struct MediaDetailView: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(isActive ? Color.black : .white)
                 .frame(width: 42, height: 42)
-                .background(isActive ? Color.white : Color.white.opacity(0.12), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                .infuseGlass(in: Circle(), interactive: true, tint: isActive ? .white : nil)
         }
         .buttonStyle(.plain)
     }

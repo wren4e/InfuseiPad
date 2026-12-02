@@ -67,65 +67,66 @@ struct HomeView: View {
 
             Spacer()
 
-            // Top-right frosted capsule pill (+ Add, Grid, Sort, Refresh)
-            HStack(spacing: 16) {
-                Menu {
-                    Button { showFolderPicker = true } label: {
-                        Label("Add Folder", systemImage: "folder.badge.plus")
-                    }
-                    Button { showVideoPicker = true } label: {
-                        Label("Open Video File", systemImage: "film")
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(InfuseTheme.orange)
-                }
-
-                Button {
-                    gridColumnsCount = (gridColumnsCount == 6) ? 4 : 6
-                } label: {
-                    Image(systemName: gridColumnsCount == 6 ? "square.grid.2x2" : "square.grid.3x3")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white)
-                }
-
-                Menu {
-                    ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
-                        Button {
-                            store.settings.sortOrder = opt.rawValue
-                            store.saveSettings()
-                        } label: {
-                            HStack {
-                                Text(opt.rawValue)
-                                if store.settings.sortOrder == opt.rawValue {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
+            // Top-right Liquid Glass capsule pill (+ Add, Grid, Sort, Refresh)
+            InfuseGlassContainer(spacing: 14) {
+                HStack(spacing: 16) {
+                    Menu {
+                        Button { showFolderPicker = true } label: {
+                            Label("Add Folder", systemImage: "folder.badge.plus")
                         }
+                        Button { showVideoPicker = true } label: {
+                            Label("Open Video File", systemImage: "film")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(InfuseTheme.orange)
                     }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white)
-                }
 
-                Button {
-                    Task { await store.scanAllLocalSources() }
-                } label: {
-                    if store.isScanning {
-                        ProgressView().tint(.white).scaleEffect(0.75)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
+                    Button {
+                        gridColumnsCount = (gridColumnsCount == 6) ? 4 : 6
+                    } label: {
+                        Image(systemName: gridColumnsCount == 6 ? "square.grid.2x2" : "square.grid.3x3")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(.white)
                     }
+
+                    Menu {
+                        ForEach(SortOrderOption.allCases, id: \.rawValue) { opt in
+                            Button {
+                                store.settings.sortOrder = opt.rawValue
+                                store.saveSettings()
+                            } label: {
+                                HStack {
+                                    Text(opt.rawValue)
+                                    if store.settings.sortOrder == opt.rawValue {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+
+                    Button {
+                        Task { await store.scanAllLocalSources() }
+                    } label: {
+                        if store.isScanning {
+                            ProgressView().tint(.white).scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.white)
+                        }
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .infuseGlass(in: Capsule(), interactive: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(InfuseTheme.surfaceCard.opacity(0.92), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
         }
         .padding(.horizontal, 28)
     }

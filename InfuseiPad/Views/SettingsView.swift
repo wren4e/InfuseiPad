@@ -6,6 +6,7 @@ struct SettingsView: View {
     enum Category: String, CaseIterable, Identifiable {
         case general = "General"
         case playback = "Playback"
+        case subtitles = "Subtitles"
         case metadata = "Metadata & Artwork"
         case library = "Library & Cache"
         case about = "About"
@@ -15,12 +16,31 @@ struct SettingsView: View {
             switch self {
             case .general: return "slider.horizontal.3"
             case .playback: return "play.circle"
+            case .subtitles: return "captions.bubble"
             case .metadata: return "photo.on.rectangle"
             case .library: return "play.square.stack"
             case .about: return "info.circle"
             }
         }
     }
+
+    private let subtitleFonts = [
+        "Geeza Pro",
+        "SF Pro",
+        "Helvetica Neue",
+        "Avenir Next",
+        "Georgia",
+        "Menlo",
+        "Arial"
+    ]
+
+    private let subtitleColors: [(name: String, hex: String)] = [
+        ("White", "#FFFFFF"),
+        ("Yellow", "#FFD60A"),
+        ("Cyan", "#00E5FF"),
+        ("Orange", "#FF9F0A"),
+        ("Green", "#A8FF78")
+    ]
 
     @State private var selectedCategory: Category = .general
     @State private var cacheSizeText = "…"
@@ -51,7 +71,6 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 18)
 
-            // INFUSE PRO Gradient Banner Card (matching appstore-06-profile.jpg)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("INFUSEiPAD")
@@ -64,7 +83,7 @@ struct SettingsView: View {
                         .padding(.vertical, 2)
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
                 }
-                Text("libmpv · Metal · HDR · MKV/ASS")
+                Text("Liquid Glass · libmpv · HDR · MKV/ASS")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.85))
             }
@@ -80,7 +99,6 @@ struct SettingsView: View {
             )
             .padding(.horizontal, 16)
 
-            // Category Rows
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 4) {
                     ForEach(Category.allCases) { cat in
@@ -129,6 +147,8 @@ struct SettingsView: View {
                         generalCard
                     case .playback:
                         playbackCard
+                    case .subtitles:
+                        subtitlesCard
                     case .metadata:
                         metadataCard
                     case .library:
@@ -208,38 +228,228 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-
-            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
-
-            HStack {
-                Text("Subtitle Scale")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                Spacer()
-                Text(String(format: "%.1f×", store.settings.subtitleScale))
-                    .foregroundStyle(InfuseTheme.orange)
-                Stepper("", value: binding(\.subtitleScale), in: 0.6...1.8, step: 0.1)
-                    .labelsHidden()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
-
-            HStack {
-                Text("Preferred Sub/Audio Langs")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                Spacer()
-                TextField("fa,en", text: binding(\.preferredLanguage))
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(InfuseTheme.orange)
-                    .frame(width: 140)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
         .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var subtitlesCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // Live Cinema Preview Box
+            subtitlePreviewBox
+
+            VStack(spacing: 0) {
+                // Font Picker
+                HStack {
+                    Text("Font")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Picker("", selection: binding(\.subtitleFont)) {
+                        ForEach(subtitleFonts, id: \.self) { font in
+                            Text(font).tag(font)
+                        }
+                    }
+                    .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Size Slider
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Size")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(String(format: "%.1f×", store.settings.subtitleScale))
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                    }
+                    Slider(value: binding(\.subtitleScale), in: 0.5...2.5, step: 0.1)
+                        .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Color Swatches
+                HStack {
+                    Text("Color")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    HStack(spacing: 12) {
+                        ForEach(subtitleColors, id: \.hex) { swatch in
+                            let selected = store.settings.subtitleColorHex.uppercased() == swatch.hex.uppercased()
+                            Button {
+                                store.settings.subtitleColorHex = swatch.hex
+                                store.saveSettings()
+                            } label: {
+                                Circle()
+                                    .fill(InfuseTheme.color(fromHex: swatch.hex))
+                                    .frame(width: 26, height: 26)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(selected ? InfuseTheme.orange : Color.white.opacity(0.25), lineWidth: selected ? 3 : 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Outline / Border Size Slider
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Outline Thickness")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(String(format: "%.1f px", store.settings.subtitleBorderSize))
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                    }
+                    Slider(value: binding(\.subtitleBorderSize), in: 0.0...5.0, step: 0.5)
+                        .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Shadow Offset Slider
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Drop Shadow")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(String(format: "%.1f px", store.settings.subtitleShadowOffset))
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                    }
+                    Slider(value: binding(\.subtitleShadowOffset), in: 0.0...5.0, step: 0.5)
+                        .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                // Vertical Position Slider
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Vertical Position")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(store.settings.subtitlePosition)%")
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(InfuseTheme.orange)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(store.settings.subtitlePosition) },
+                            set: { newVal in
+                                store.settings.subtitlePosition = Int(newVal.rounded())
+                                store.saveSettings()
+                            }
+                        ),
+                        in: 50...100,
+                        step: 1
+                    )
+                    .tint(InfuseTheme.orange)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
+                HStack {
+                    Text("Preferred Languages")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    TextField("fa,en", text: binding(\.preferredLanguage))
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(InfuseTheme.orange)
+                        .frame(width: 140)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Button {
+                store.settings.subtitleScale = 1.0
+                store.settings.subtitleFont = "Geeza Pro"
+                store.settings.subtitleColorHex = "#FFFFFF"
+                store.settings.subtitleShadowOffset = 1.5
+                store.settings.subtitleBorderSize = 2.0
+                store.settings.subtitlePosition = 95
+                store.saveSettings()
+            } label: {
+                HStack {
+                    Text("Reset Subtitle Style to Defaults")
+                        .foregroundStyle(InfuseTheme.orange)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var subtitlePreviewBox: some View {
+        let fontSize = max(13, min(32, 18.0 * store.settings.subtitleScale))
+        let color = InfuseTheme.color(fromHex: store.settings.subtitleColorHex)
+        let posRatio = CGFloat(store.settings.subtitlePosition) / 100.0
+        let sampleFont = Font.custom(store.settings.subtitleFont, size: fontSize)
+
+        return GeometryReader { geo in
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.12, green: 0.16, blue: 0.28), Color(red: 0.06, green: 0.08, blue: 0.12)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                Text("زیرنویس فارسی نمونه · Sample Subtitle")
+                    .font(sampleFont.weight(.semibold))
+                    .foregroundStyle(color)
+                    .shadow(
+                        color: .black.opacity(store.settings.subtitleBorderSize > 0 ? 0.95 : 0),
+                        radius: store.settings.subtitleBorderSize * 0.6,
+                        x: 0,
+                        y: 0
+                    )
+                    .shadow(
+                        color: .black.opacity(store.settings.subtitleShadowOffset > 0 ? 0.85 : 0),
+                        radius: 1.5,
+                        x: store.settings.subtitleShadowOffset,
+                        y: store.settings.subtitleShadowOffset
+                    )
+                    .position(
+                        x: geo.size.width / 2,
+                        y: max(28, min(geo.size.height - 20, geo.size.height * posRatio))
+                    )
+            }
+        }
+        .frame(height: 170)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+        )
     }
 
     private var metadataCard: some View {
@@ -264,7 +474,7 @@ struct SettingsView: View {
             }
             .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            Text("When TMDB API Key is left empty, InfuseiPad automatically falls back to built-in movie lookup + local video frame thumbnails.")
+            Text("When TMDB API Key is left empty, InfuseiPad automatically fetches separate posters and 16:9 widescreen backdrops via JustWatch & TVMaze.")
                 .font(.system(size: 13))
                 .foregroundStyle(InfuseTheme.textSecondary)
                 .padding(.horizontal, 6)
@@ -342,7 +552,9 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             infoRow("App", "InfuseiPad")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
-            infoRow("Version", "0.2.0")
+            infoRow("Version", "0.3.0")
+            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+            infoRow("UI Material", "Apple Liquid Glass (iOS 26+ Native)")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
             infoRow("Video Engine", "libmpv + Metal (MoltenVK gpu-next)")
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)

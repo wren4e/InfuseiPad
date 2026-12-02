@@ -108,29 +108,43 @@ actor MetadataService {
                 meta.ratingText = tv.rating
                 meta.episodeTitle = tv.episodeTitle
                 meta.posterURLString = tv.posterURL
-                meta.backdropURLString = tv.backdropURL ?? tv.posterURL
+                meta.backdropURLString = tv.backdropURL
                 meta.episodeStillURLString = tv.episodeStillURL
-                if meta.posterURLString != nil {
+                if meta.posterURLString != nil && meta.backdropURLString != nil {
                     return meta
                 }
             }
         }
 
-        // 4. IMDb Public Suggestion API (Reliable zero-key high-res Posters + Year for Movies & Series)
-        if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: item.mediaType == .episode) {
-            meta.title = imdb.title
-            meta.year = meta.year ?? imdb.year
-            meta.posterURLString = imdb.posterURLString
-            if meta.backdropURLString == nil {
-                meta.backdropURLString = imdb.posterURLString
+        // 4. JustWatch GraphQL (Zero-key Poster + Separate 16:9 Widescreen Backdrop + Plot + Genres + IMDb Rating)
+        if let jw = await fetchJustWatch(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode) {
+            if meta.title == nil { meta.title = jw.title }
+            if meta.year == nil { meta.year = jw.year }
+            if meta.overview == nil { meta.overview = jw.overview }
+            if meta.genres.isEmpty { meta.genres = jw.genres }
+            if meta.ratingText == nil { meta.ratingText = jw.ratingText }
+            if meta.posterURLString == nil { meta.posterURLString = jw.posterURLString }
+            if meta.backdropURLString == nil { meta.backdropURLString = jw.backdropURLString }
+            if meta.posterURLString != nil && meta.backdropURLString != nil {
+                return meta
             }
         }
 
-        // 5. Wikipedia Search + Summary (Plot overview + fallback poster)
-        if let wiki = await fetchWikipediaSummary(title: lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode) {
-            if meta.overview == nil { meta.overview = wiki.overview }
-            if meta.posterURLString == nil { meta.posterURLString = wiki.posterURLString }
-            if meta.backdropURLString == nil { meta.backdropURLString = wiki.posterURLString }
+        // 5. IMDb Public Suggestion API (Poster fallback — never overwrite widescreen backdrop with portrait poster)
+        if meta.posterURLString == nil {
+            if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: item.mediaType == .episode) {
+                meta.title = meta.title ?? imdb.title
+                meta.year = meta.year ?? imdb.year
+                meta.posterURLString = imdb.posterURLString
+            }
+        }
+
+        // 6. Wikipedia Search + Summary (Plot overview fallback)
+        if meta.overview == nil || meta.posterURLString == nil {
+            if let wiki = await fetchWikipediaSummary(title: lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode) {
+                if meta.overview == nil { meta.overview = wiki.overview }
+                if meta.posterURLString == nil { meta.posterURLString = wiki.posterURLString }
+            }
         }
 
         return meta
@@ -284,6 +298,93 @@ actor MetadataService {
                 backdropURL: backdropURL,
                 episodes: eps
             )
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - JustWatch GraphQL (Zero-key Poster + Separate Widescreen 16:9 Backdrop)
+    private func fetchJustWatch(title: String, year: Int?, isTV: Bool) async -> EnrichedMetadata? {
+        guard let url = URL(string: "https://apis.justwatch.com/graphql") else { return nil }
+        let query = """
+        query GetSuggestedTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) {
+          popularTitles(country: $country, first: $first, filter: $filter) {
+            edges {
+              node {
+                objectType
+                content(country: $country, language: $language) {
+                  title
+                  posterUrl
+                  backdrops { backdropUrl }
+                  shortDescription
+                  genres { translation(language: $language) }
+                  originalReleaseYear
+                  scoring { imdbScore }
+                }
+              }
+            }
+          }
+        }
+        """
+        let payload: [String: Any] = [
+            "query": query,
+            "variables": [
+                "country": "US",
+                "language": "en",
+                "first": 4,
+                "filter": ["searchQuery": title]
+            ]
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.httpBody = body
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let dataObj = json["data"] as? [String: Any],
+                  let pop = dataObj["popularTitles"] as? [String: Any],
+                  let edges = pop["edges"] as? [[String: Any]], !edges.isEmpty else { return nil }
+
+            let desiredType = isTV ? "SHOW" : "MOVIE"
+            let pickedNode = edges.compactMap { $0["node"] as? [String: Any] }.first { node in
+                let objType = (node["objectType"] as? String) ?? ""
+                let content = node["content"] as? [String: Any]
+                let relYear = content?["originalReleaseYear"] as? Int
+                if objType != desiredType { return false }
+                if let year, let relYear { return abs(year - relYear) <= 1 }
+                return true
+            } ?? (edges.first?["node"] as? [String: Any])
+
+            guard let content = pickedNode?["content"] as? [String: Any] else { return nil }
+            var res = EnrichedMetadata()
+            res.title = content["title"] as? String
+            res.year = content["originalReleaseYear"] as? Int
+            res.overview = content["shortDescription"] as? String
+            if let genres = content["genres"] as? [[String: Any]] {
+                res.genres = genres.compactMap { $0["translation"] as? String }
+            }
+            if let scoring = content["scoring"] as? [String: Any],
+               let imdb = scoring["imdbScore"] as? Double, imdb > 0 {
+                res.ratingText = String(format: "%.1f", imdb)
+            }
+            if let posterTmpl = content["posterUrl"] as? String {
+                let p = posterTmpl
+                    .replacingOccurrences(of: "{profile}", with: "s718")
+                    .replacingOccurrences(of: "{format}", with: "jpg")
+                res.posterURLString = "https://images.justwatch.com\(p)"
+            }
+            if let bds = content["backdrops"] as? [[String: Any]],
+               let bdTmpl = bds.first?["backdropUrl"] as? String {
+                let b = bdTmpl
+                    .replacingOccurrences(of: "{profile}", with: "s1920")
+                    .replacingOccurrences(of: "{format}", with: "jpg")
+                res.backdropURLString = "https://images.justwatch.com\(b)"
+            }
+            return res
         } catch {
             return nil
         }

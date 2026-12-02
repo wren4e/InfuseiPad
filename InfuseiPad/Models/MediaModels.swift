@@ -300,6 +300,11 @@ struct AppSettings: Codable, Equatable {
     var seekIntervalSeconds: Int = 15
     var autoHideControlsSeconds: Double = 4.0
     var subtitleScale: Double = 1.0
+    var subtitleFont: String = "Geeza Pro"
+    var subtitleColorHex: String = "#FFFFFF"
+    var subtitleShadowOffset: Double = 1.5
+    var subtitleBorderSize: Double = 2.0
+    var subtitlePosition: Int = 95
     var preferredLanguage: String = "fa,en"
     var fetchOnlineMetadata: Bool = true
     var tmdbApiKey: String = ""

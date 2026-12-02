@@ -13,6 +13,11 @@ final class MPVMetalViewController: UIViewController {
     var initialStartTime: Double = 0
     var initialSpeed: Double = 1.0
     var initialSubtitleScale: Double = 1.0
+    var initialSubtitleFont: String = "Geeza Pro"
+    var initialSubtitleColorHex: String = "#FFFFFF"
+    var initialSubtitleShadowOffset: Double = 1.5
+    var initialSubtitleBorderSize: Double = 2.0
+    var initialSubtitlePosition: Int = 95
     var preferredLanguages: String = "fa,en"
     var hardwareDecoding: Bool = true
     var hdrAvailable: Bool = false
@@ -82,6 +87,13 @@ final class MPVMetalViewController: UIViewController {
         checkError(mpv_set_option_string(handle, "video-rotate", "no"))
         checkError(mpv_set_option_string(handle, "keep-open", "yes"))
         checkError(mpv_set_option_string(handle, "sub-scale", String(format: "%.2f", initialSubtitleScale)))
+        checkError(mpv_set_option_string(handle, "sub-font", initialSubtitleFont))
+        checkError(mpv_set_option_string(handle, "sub-color", initialSubtitleColorHex))
+        checkError(mpv_set_option_string(handle, "sub-shadow-offset", String(format: "%.2f", initialSubtitleShadowOffset)))
+        checkError(mpv_set_option_string(handle, "sub-shadow-color", "#99000000"))
+        checkError(mpv_set_option_string(handle, "sub-border-size", String(format: "%.2f", initialSubtitleBorderSize)))
+        checkError(mpv_set_option_string(handle, "sub-border-color", "#FF000000"))
+        checkError(mpv_set_option_string(handle, "sub-pos", "\(max(0, min(100, initialSubtitlePosition)))"))
 
         checkError(mpv_initialize(handle))
 
@@ -193,6 +205,23 @@ final class MPVMetalViewController: UIViewController {
     func setSubtitleScale(_ scale: Double) {
         guard let mpv else { return }
         mpv_set_property_string(mpv, "sub-scale", String(format: "%.2f", scale))
+    }
+
+    func applySubtitleStyle(
+        scale: Double,
+        font: String,
+        colorHex: String,
+        shadowOffset: Double,
+        borderSize: Double,
+        position: Int
+    ) {
+        guard let mpv else { return }
+        mpv_set_property_string(mpv, "sub-scale", String(format: "%.2f", scale))
+        mpv_set_property_string(mpv, "sub-font", font)
+        mpv_set_property_string(mpv, "sub-color", colorHex)
+        mpv_set_property_string(mpv, "sub-shadow-offset", String(format: "%.2f", shadowOffset))
+        mpv_set_property_string(mpv, "sub-border-size", String(format: "%.2f", borderSize))
+        mpv_set_property_string(mpv, "sub-pos", "\(max(0, min(100, position)))")
     }
 
     func setAspectMode(_ mode: AspectRatioMode) {

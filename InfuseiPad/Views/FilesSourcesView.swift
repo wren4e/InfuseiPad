@@ -203,7 +203,7 @@ struct FilesSourcesView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 94)
         }
-        .background(InfuseTheme.surfaceSidebar, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .infuseGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - Right Detail Pane
@@ -325,7 +325,7 @@ struct FilesSourcesView: View {
                             .foregroundStyle(InfuseTheme.orange)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(InfuseTheme.surfaceCard, in: Capsule())
+                            .infuseGlass(in: Capsule(), interactive: true)
                     }
                 }
             }

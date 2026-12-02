@@ -7,21 +7,38 @@ struct ArtworkImageView: View {
 
     var body: some View {
         Group {
-            if preferEpisodeStill, let still = item.episodeStillURLString, let url = URL(string: still) {
-                remoteImage(url)
-            } else if isBackdrop, let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-            } else if let urlStr = isBackdrop ? (item.backdropURLString ?? item.episodeStillURLString ?? item.posterURLString) : (item.posterURLString ?? item.backdropURLString),
-                      let url = URL(string: urlStr) {
-                remoteImage(url)
-            } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
+            if preferEpisodeStill {
+                if let still = item.episodeStillURLString, let url = URL(string: still) {
+                    remoteImage(url)
+                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                    Image(uiImage: uiImage).resizable().scaledToFill()
+                } else if let bd = item.backdropURLString, let url = URL(string: bd) {
+                    remoteImage(url)
+                } else {
+                    fallbackArtwork
+                }
+            } else if isBackdrop {
+                if let bd = item.backdropURLString, let url = URL(string: bd) {
+                    remoteImage(url)
+                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                    Image(uiImage: uiImage).resizable().scaledToFill()
+                } else if let still = item.episodeStillURLString, let url = URL(string: still) {
+                    remoteImage(url)
+                } else if let poster = item.posterURLString, let url = URL(string: poster) {
+                    remoteImage(url)
+                } else {
+                    fallbackArtwork
+                }
             } else {
-                fallbackArtwork
+                if let poster = item.posterURLString, let url = URL(string: poster) {
+                    remoteImage(url)
+                } else if let bd = item.backdropURLString, let url = URL(string: bd) {
+                    remoteImage(url)
+                } else if let localPath = item.backdropPath, let uiImage = UIImage(contentsOfFile: localPath) {
+                    Image(uiImage: uiImage).resizable().scaledToFill()
+                } else {
+                    fallbackArtwork
+                }
             }
         }
     }
