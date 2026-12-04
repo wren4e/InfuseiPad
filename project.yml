@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.8.3"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.9.0"
+    CURRENT_PROJECT_VERSION: "12"
 
 targets:
   InfuseiPad:
@@ -63,6 +63,12 @@ targets:
               - dim
         ALTAppGroups:
           - group.com.sadegh.infuseipad
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: ExternalDisplay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate
         UIAppFonts:
           - Rubik-Light.ttf
           - Rubik-Regular.ttf

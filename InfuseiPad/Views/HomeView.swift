@@ -34,6 +34,7 @@ private struct HomeScrollTracker: ViewModifier {
 struct HomeView: View {
     @EnvironmentObject var store: LibraryStore
     @Environment(\.infuseGlossiness) private var glossiness
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showFolderPicker = false
     @State private var showVideoPicker = false
     @State private var gridColumnsCount: Int = 6
@@ -43,12 +44,18 @@ struct HomeView: View {
     // Hero Slider & Dynamic Scroll Background State
     @State private var sliderEntryIDs: [String] = []
     @State private var currentSlideIndex: Int = 0
-    @State private var lastSlideInteraction: Date = Date()
     @State private var scrollDownOffset: CGFloat = 0
+    @State private var autoSlideTask: Task<Void, Never>?
 
     var onSelectBrowseFilter: (BrowseFilter) -> Void
 
-    private let sliderTicker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+    private var shouldAutoAdvanceSlider: Bool {
+        sliderEntries.count > 1 &&
+        scenePhase == .active &&
+        store.activeTab == .home &&
+        store.selectedDetailItem == nil &&
+        store.activePlaybackItem == nil
+    }
 
     private var sliderEntries: [LibraryEntry] {
         let map = Dictionary(uniqueKeysWithValues: store.unifiedEntries.map { ($0.id, $0) })
@@ -125,12 +132,18 @@ struct HomeView: View {
         }
         .onAppear {
             syncSliderPoolIfNeeded(forceReshuffle: sliderEntryIDs.isEmpty)
+            rescheduleSliderAutoAdvance()
+        }
+        .onDisappear {
+            autoSlideTask?.cancel()
+            autoSlideTask = nil
         }
         .onChange(of: store.unifiedEntries.map(\.id)) { _, _ in
             syncSliderPoolIfNeeded(forceReshuffle: false)
+            rescheduleSliderAutoAdvance()
         }
-        .onReceive(sliderTicker) { _ in
-            advanceSliderIfReady()
+        .onChange(of: shouldAutoAdvanceSlider) { _, _ in
+            rescheduleSliderAutoAdvance()
         }
         .fileImporter(
             isPresented: $showFolderPicker,
@@ -185,27 +198,9 @@ struct HomeView: View {
         if let active = activeSliderEntry {
             let bgItem = backdropSourceItem(for: active)
             ZStack {
-                InfuseTheme.oledBlack
-
-                ArtworkImageView(item: bgItem, isBackdrop: true)
-                    .frame(width: screenSize.width * 1.20, height: screenSize.height * 1.20)
-                    .blur(radius: 44)
-                    .frame(width: screenSize.width, height: screenSize.height)
-                    .clipped()
+                HomeBlurredBackdrop(item: bgItem, screenSize: screenSize)
                     .id(bgItem.id)
                     .transition(.opacity)
-
-                // Black gradient starting from bottom covering bottom 1/3 of screen
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: .clear, location: 0.667),
-                        .init(color: .black.opacity(0.68), location: 0.84),
-                        .init(color: .black, location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
 
                 // 0.0 at top -> 0.50 (50% dark) while scrolling -> 1.0 pure OLED black past gradient threshold
                 InfuseTheme.oledBlack.opacity(darknessOpacity)
@@ -255,15 +250,15 @@ struct HomeView: View {
             DragGesture(minimumDistance: 18)
                 .onChanged { value in
                     if abs(value.translation.width) > abs(value.translation.height) {
-                        lastSlideInteraction = Date()
+                        autoSlideTask?.cancel()
                     }
                 }
                 .onEnded { _ in
-                    lastSlideInteraction = Date()
+                    rescheduleSliderAutoAdvance()
                 }
         )
         .onChange(of: currentSlideIndex) { _, _ in
-            lastSlideInteraction = Date()
+            rescheduleSliderAutoAdvance()
         }
         .padding(.horizontal, horizontalPad)
     }
@@ -337,22 +332,26 @@ struct HomeView: View {
         sliderEntryIDs = ordered
         if ordered.isEmpty || forceReshuffle || currentSlideIndex >= ordered.count {
             currentSlideIndex = 0
-            lastSlideInteraction = Date()
         }
+        rescheduleSliderAutoAdvance()
     }
 
-    private func advanceSliderIfReady() {
-        let count = sliderEntries.count
-        guard count > 1,
-              store.activeTab == .home,
-              store.selectedDetailItem == nil,
-              store.activePlaybackItem == nil else {
+    private func rescheduleSliderAutoAdvance() {
+        autoSlideTask?.cancel()
+        guard shouldAutoAdvanceSlider else {
+            autoSlideTask = nil
             return
         }
-        if Date().timeIntervalSince(lastSlideInteraction) >= 4.0 {
-            lastSlideInteraction = Date()
-            withAnimation(.easeInOut(duration: 0.45)) {
-                currentSlideIndex = (currentSlideIndex + 1) % count
+        autoSlideTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard shouldAutoAdvanceSlider else { return }
+                let count = sliderEntries.count
+                guard count > 1 else { return }
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    currentSlideIndex = (currentSlideIndex + 1) % count
+                }
             }
         }
     }
@@ -497,5 +496,36 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 70)
         .padding(.horizontal, 32)
+    }
+}
+
+/// Rasterizes the 44px GPU blur once per slide so scroll darkening never re-computes Gaussian blur at 120 Hz.
+private struct HomeBlurredBackdrop: View {
+    let item: MediaItem
+    let screenSize: CGSize
+
+    var body: some View {
+        ZStack {
+            InfuseTheme.oledBlack
+
+            ArtworkImageView(item: item, isBackdrop: true)
+                .frame(width: screenSize.width * 1.20, height: screenSize.height * 1.20)
+                .blur(radius: 44)
+                .frame(width: screenSize.width, height: screenSize.height)
+                .clipped()
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.667),
+                    .init(color: .black.opacity(0.68), location: 0.84),
+                    .init(color: .black, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(width: screenSize.width, height: screenSize.height)
+        .drawingGroup()
     }
 }

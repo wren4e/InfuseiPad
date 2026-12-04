@@ -28,5 +28,10 @@ struct InfuseiPadApp: App {
                     }
                 }
         }
+
+        WindowGroup("Dim External Screen", id: "external-player") {
+            ExternalPlayerWindowView()
+                .preferredColorScheme(.dark)
+        }
     }
 }

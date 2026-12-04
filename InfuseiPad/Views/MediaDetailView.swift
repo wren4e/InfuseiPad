@@ -74,7 +74,7 @@ struct MediaDetailView: View {
                     store.toggleFavorite(currentItem.id)
                 }
                 Button("Refresh Metadata") {
-                    Task { await store.enrichItemMetadata(itemId: currentItem.id) }
+                    Task { await store.enrichItemMetadata(itemId: currentItem.id, forceRefresh: true) }
                 }
                 if currentItem.localFileURLString != nil {
                     if relatedEpisodes.count > 1 {
@@ -193,7 +193,7 @@ struct MediaDetailView: View {
                     icon: "arrow.clockwise",
                     isActive: false
                 ) {
-                    Task { await store.enrichItemMetadata(itemId: currentItem.id) }
+                    Task { await store.enrichItemMetadata(itemId: currentItem.id, forceRefresh: true) }
                 }
 
                 Spacer()

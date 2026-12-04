@@ -24,10 +24,53 @@ actor MetadataService {
 
     private var showCache: [String: TVMazeShowResult] = [:]
     private var logoCache: [String: String] = [:]
+    private var missTimestamps: [String: TimeInterval] = [:]
+    private var didLoadMissCache = false
+    private let missTTL: TimeInterval = 7 * 24 * 60 * 60
+
+    private var missCacheURL: URL {
+        ArtworkCache.shared.cacheDirectory.appendingPathComponent("metadata_miss_cache.json")
+    }
+
+    private func loadMissCacheIfNeeded() {
+        guard !didLoadMissCache else { return }
+        didLoadMissCache = true
+        guard let data = try? Data(contentsOf: missCacheURL),
+              let raw = try? JSONDecoder().decode([String: TimeInterval].self, from: data) else { return }
+        let now = Date().timeIntervalSince1970
+        missTimestamps = raw.filter { (now - $0.value) < missTTL }
+    }
+
+    private func isRecentlyMissed(_ key: String) -> Bool {
+        loadMissCacheIfNeeded()
+        guard let ts = missTimestamps[key] else { return false }
+        return (Date().timeIntervalSince1970 - ts) < missTTL
+    }
+
+    private func recordMiss(_ key: String) {
+        loadMissCacheIfNeeded()
+        missTimestamps[key] = Date().timeIntervalSince1970
+        saveMissCache()
+    }
+
+    private func clearMiss(_ key: String) {
+        loadMissCacheIfNeeded()
+        if missTimestamps.removeValue(forKey: key) != nil {
+            saveMissCache()
+        }
+    }
+
+    private func saveMissCache() {
+        guard let data = try? JSONEncoder().encode(missTimestamps) else { return }
+        try? data.write(to: missCacheURL, options: .atomic)
+    }
 
     func clearCache() async {
         showCache.removeAll()
         logoCache.removeAll()
+        missTimestamps.removeAll()
+        didLoadMissCache = true
+        try? FileManager.default.removeItem(at: missCacheURL)
         await ArtworkCache.shared.clearCache()
     }
 
@@ -35,7 +78,7 @@ actor MetadataService {
         await ArtworkCache.shared.cacheSizeString()
     }
 
-    func enrich(item: MediaItem, fetchOnline: Bool, tmdbApiKey: String) async -> EnrichedMetadata {
+    func enrich(item: MediaItem, fetchOnline: Bool, tmdbApiKey: String, forceRefresh: Bool = false) async -> EnrichedMetadata {
         var meta = EnrichedMetadata()
 
         // 1. Local AVAsset probe (duration + cached early random frame thumbnail)
@@ -63,6 +106,10 @@ actor MetadataService {
         guard fetchOnline else { return meta }
 
         let lookupTitle = item.seriesTitle ?? item.title
+        let enrichMissKey = "enrich_\(lookupTitle.lowercased())_\(item.year ?? 0)_\(item.mediaType == .episode)"
+        if !forceRefresh && isRecentlyMissed(enrichMissKey) {
+            return meta
+        }
 
         // 2. TMDB if user provided key
         let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,8 +122,9 @@ actor MetadataService {
                 if let b = tmdb.backdropURLString { meta.backdropURLString = b }
                 meta.logoURLString = tmdb.logoURLString
                 if meta.logoURLString == nil {
-                    meta.logoURLString = await resolveLogoURL(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, tmdbApiKey: "")
+                    meta.logoURLString = await resolveLogoURL(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, tmdbApiKey: "", forceRefresh: forceRefresh)
                 }
+                clearMiss(enrichMissKey)
                 return meta
             }
         }
@@ -96,8 +144,9 @@ actor MetadataService {
                 meta.logoURLString = tv.logoURL
                 if meta.posterURLString != nil && meta.backdropURLString != nil {
                     if meta.logoURLString == nil {
-                        meta.logoURLString = await resolveLogoURL(title: tv.showName, year: tv.year, isTV: true, tmdbApiKey: trimmedKey)
+                        meta.logoURLString = await resolveLogoURL(title: tv.showName, year: tv.year, isTV: true, tmdbApiKey: trimmedKey, forceRefresh: forceRefresh)
                     }
+                    clearMiss(enrichMissKey)
                     return meta
                 }
             }
@@ -114,8 +163,9 @@ actor MetadataService {
             if meta.backdropURLString == nil { meta.backdropURLString = jw.backdropURLString }
             if meta.posterURLString != nil && meta.backdropURLString != nil {
                 if meta.logoURLString == nil {
-                    meta.logoURLString = await resolveLogoURL(title: meta.title ?? lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode, tmdbApiKey: trimmedKey)
+                    meta.logoURLString = await resolveLogoURL(title: meta.title ?? lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode, tmdbApiKey: trimmedKey, forceRefresh: forceRefresh)
                 }
+                clearMiss(enrichMissKey)
                 return meta
             }
         }
@@ -138,28 +188,42 @@ actor MetadataService {
             }
         }
 
+        if meta.posterURLString == nil && meta.backdropURLString == nil && meta.overview == nil {
+            recordMiss(enrichMissKey)
+        } else {
+            clearMiss(enrichMissKey)
+        }
         return meta
     }
 
-    func resolveLogoURL(title: String, year: Int?, isTV: Bool, tmdbApiKey: String) async -> String? {
+    func resolveLogoURL(title: String, year: Int?, isTV: Bool, tmdbApiKey: String, forceRefresh: Bool = false) async -> String? {
         let key = "\(title.lowercased())_\(year ?? 0)_\(isTV)"
-        if let cached = logoCache[key] {
-            return cached.isEmpty ? nil : cached
+        if !forceRefresh {
+            if let cached = logoCache[key] {
+                return cached.isEmpty ? nil : cached
+            }
+            if isRecentlyMissed("logo_\(key)") {
+                return nil
+            }
         }
         let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty, let tmdb = await fetchTMDB(title: title, year: year, isTV: isTV, apiKey: trimmedKey), let logo = tmdb.logoURLString {
             logoCache[key] = logo
+            clearMiss("logo_\(key)")
             return logo
         }
         if isTV, let tv = await fetchTVMaze(showTitle: title, season: nil, episode: nil), let logo = tv.logoURL {
             logoCache[key] = logo
+            clearMiss("logo_\(key)")
             return logo
         }
         if let imdb = await fetchIMDbSuggestion(title: title, year: year, preferTV: isTV), let logo = imdb.logoURLString {
             logoCache[key] = logo
+            clearMiss("logo_\(key)")
             return logo
         }
         logoCache[key] = ""
+        recordMiss("logo_\(key)")
         return nil
     }
 

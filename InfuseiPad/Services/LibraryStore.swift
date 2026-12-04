@@ -13,8 +13,11 @@ final class LibraryStore: ObservableObject {
     @Published var activeTab: AppTab = .home
     @Published var selectedDetailItem: MediaItem?
     @Published var activePlaybackItem: MediaItem?
+    @Published private(set) var unifiedEntries: [LibraryEntry] = []
+    @Published private(set) var prioritizedSliderEntries: [LibraryEntry] = []
 
     private let settingsKey = "infuseipad_settings_v2"
+    private let ioQueue = DispatchQueue(label: "dim.librarystore.io", qos: .utility)
     private var activeScopedURLs: [URL] = []
     private var widgetSyncTask: Task<Void, Never>?
     private var pendingDeepLink: (host: String, itemId: String?, title: String?)?
@@ -61,13 +64,14 @@ final class LibraryStore: ObservableObject {
         loadSettings()
         loadState()
         ensureAppDocumentsSource()
-        scheduleWidgetSync()
-        Task {
+        rebuildDerivedEntries()
+        scheduleWidgetSync(delayNanoseconds: 500_000_000)
+        Task(priority: .utility) {
             await prefetchCachedArtwork()
             await scanAllLocalSources()
             attemptPendingDeepLink()
             await backfillMissingLogos()
-            scheduleWidgetSync()
+            scheduleWidgetSync(delayNanoseconds: 500_000_000)
         }
     }
 
@@ -83,6 +87,7 @@ final class LibraryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: settingsKey)
         }
+        rebuildDerivedEntries()
     }
 
     func loadState() {
@@ -91,14 +96,25 @@ final class LibraryStore: ObservableObject {
         items = state.items
         sources = state.sources
         trashedItems = state.trashedItems
+        rebuildDerivedEntries()
     }
 
-    func saveState() {
-        let state = PersistedState(items: items, sources: sources, trashedItems: trashedItems)
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: storeURL, options: .atomic)
+    func saveState(syncWidget: Bool = true) {
+        rebuildDerivedEntries()
+        persistStateQuietly()
+        if syncWidget {
+            scheduleWidgetSync(delayNanoseconds: 600_000_000)
         }
-        scheduleWidgetSync()
+    }
+
+    private func persistStateQuietly() {
+        let state = PersistedState(items: items, sources: sources, trashedItems: trashedItems)
+        let targetURL = storeURL
+        if let data = try? JSONEncoder().encode(state) {
+            ioQueue.async {
+                try? data.write(to: targetURL, options: .atomic)
+            }
+        }
     }
 
     func scheduleWidgetSync(delayNanoseconds: UInt64 = 250_000_000) {
@@ -194,18 +210,14 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    // MARK: - Unified Entries (Groups TV series episodes into ONE card!)
-    var unifiedEntries: [LibraryEntry] {
-        buildUnifiedEntries(from: items)
-    }
-
-    /// All movies and series with items added within the last 3 days prioritized first.
-    var prioritizedSliderEntries: [LibraryEntry] {
+    // MARK: - Unified Entries (Memoized to avoid sorting/grouping on every render)
+    func rebuildDerivedEntries() {
+        let entries = buildUnifiedEntries(from: items)
+        unifiedEntries = entries
         let cutoff = Date().addingTimeInterval(-3 * 24 * 60 * 60)
-        let all = unifiedEntries
-        let recent = all.filter { $0.dateAdded >= cutoff }.sorted { $0.dateAdded > $1.dateAdded }
-        let older = all.filter { $0.dateAdded < cutoff }
-        return recent + older
+        let recent = entries.filter { $0.dateAdded >= cutoff }.sorted { $0.dateAdded > $1.dateAdded }
+        let older = entries.filter { $0.dateAdded < cutoff }
+        prioritizedSliderEntries = recent + older
     }
 
     func orderedSliderIDs(existingOrder: [String], forceReshuffle: Bool) -> [String] {
@@ -288,6 +300,16 @@ final class LibraryStore: ObservableObject {
             .sorted { ($0.season ?? 0, $0.episode ?? 0, $0.originalFilename) < ($1.season ?? 0, $1.episode ?? 0, $1.originalFilename) }
     }
 
+    func nextEpisode(after item: MediaItem) -> MediaItem? {
+        guard item.mediaType == .episode else { return nil }
+        let eps = episodesForSeries(of: item)
+        guard let idx = eps.firstIndex(where: { $0.id == item.id }),
+              idx + 1 < eps.count else {
+            return nil
+        }
+        return eps[idx + 1]
+    }
+
     func items(for source: SavedSource) -> [MediaItem] {
         items.filter { $0.sourceId == source.id }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -331,8 +353,9 @@ final class LibraryStore: ObservableObject {
         saveState()
     }
 
-    func updateProgress(itemId: String, position: Double, duration: Double) {
+    func updateProgress(itemId: String, position: Double, duration: Double, syncWidget: Bool = false) {
         guard let idx = items.firstIndex(where: { $0.id == itemId }) else { return }
+        let wasWatched = items[idx].isWatched
         if duration > 5 { items[idx].duration = duration }
         items[idx].watchedSeconds = max(0, position)
         items[idx].lastPlayed = Date()
@@ -340,7 +363,11 @@ final class LibraryStore: ObservableObject {
             items[idx].isWatched = true
         }
         refreshSelectedIfNeeded(items[idx])
-        saveState()
+        if syncWidget || wasWatched != items[idx].isWatched {
+            saveState(syncWidget: syncWidget)
+        } else {
+            persistStateQuietly()
+        }
     }
 
     private func refreshSelectedIfNeeded(_ updated: MediaItem) {
@@ -349,7 +376,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func playItem(_ item: MediaItem) {
+    func preparePlaybackAccess(for item: MediaItem) {
         // Re-activate security-scoped access for local folders if needed
         if let srcId = item.sourceId, let src = sources.first(where: { $0.id == srcId }),
            let data = src.bookmarkData {
@@ -363,6 +390,10 @@ final class LibraryStore: ObservableObject {
         if let local = item.localFileURLString, let u = URL(string: local), u.isFileURL {
             _ = u.startAccessingSecurityScopedResource()
         }
+    }
+
+    func playItem(_ item: MediaItem) {
+        preparePlaybackAccess(for: item)
         activePlaybackItem = item
     }
 
@@ -442,7 +473,7 @@ final class LibraryStore: ObservableObject {
             await enrichItemMetadata(itemId: item.id)
         }
         let missingBackdrop = items.filter { $0.backdropURLString == nil && $0.backdropPath == nil }
-        for item in missingBackdrop.prefix(30) {
+        for item in missingBackdrop.prefix(12) {
             await ensureFallbackBackdropFrame(itemId: item.id)
         }
         await prefetchCachedArtwork()
@@ -920,13 +951,14 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func enrichItemMetadata(itemId: String) async {
+    func enrichItemMetadata(itemId: String, forceRefresh: Bool = false) async {
         guard let idx = items.firstIndex(where: { $0.id == itemId }) else { return }
         let snapshot = items[idx]
         let meta = await MetadataService.shared.enrich(
             item: snapshot,
             fetchOnline: settings.fetchOnlineMetadata,
-            tmdbApiKey: settings.tmdbApiKey
+            tmdbApiKey: settings.tmdbApiKey,
+            forceRefresh: forceRefresh
         )
         await ArtworkCache.shared.prefetch(urlStrings: [
             meta.posterURLString,

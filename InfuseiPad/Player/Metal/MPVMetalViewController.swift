@@ -17,6 +17,8 @@ final class MPVMetalViewController: UIViewController {
     private var pendingURL: URL?
     private var pendingStartTime: Double = 0
     private var didLoadPending = false
+    private var shouldResumeOnForeground = false
+    private var lastTimePosDispatch: TimeInterval = 0
 
     var playUrl: URL?
     var initialStartTime: Double = 0
@@ -38,12 +40,14 @@ final class MPVMetalViewController: UIViewController {
     private var activePath: PlayerRenderPath = .gpuNextVulkan
     private var lastErrorMessage: String = ""
 
+    override var prefersPointerLocked: Bool { false }
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
         view.backgroundColor = .black
         metalLayer.frame = view.bounds
-        metalLayer.contentsScale = UIScreen.main.nativeScale
+        metalLayer.contentsScale = currentScreenScale()
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor
         view.layer.addSublayer(metalLayer)
@@ -57,12 +61,26 @@ final class MPVMetalViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         metalLayer.frame = view.bounds
+        let scale = currentScreenScale()
+        if abs(metalLayer.contentsScale - scale) > 0.01 {
+            metalLayer.contentsScale = scale
+        }
         if metalLayer.bounds.width > 1 && metalLayer.bounds.height > 1 {
             metalLayer.drawableSize = CGSize(
                 width: metalLayer.bounds.width * metalLayer.contentsScale,
                 height: metalLayer.bounds.height * metalLayer.contentsScale
             )
         }
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    private func currentScreenScale() -> CGFloat {
+        view.window?.windowScene?.screen.scale ?? UIScreen.main.nativeScale
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -137,7 +155,7 @@ final class MPVMetalViewController: UIViewController {
             return false
         }
 
-        checkError(mpv_request_log_messages(handle, "warn"))
+        checkError(mpv_request_log_messages(handle, "error"))
 
         var layerPtr: UInt64 = UInt64(UInt(bitPattern: Unmanaged.passUnretained(metalLayer).toOpaque()))
         checkError(mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerPtr))
@@ -147,6 +165,10 @@ final class MPVMetalViewController: UIViewController {
         checkError(mpv_set_option_string(handle, "keep-open", "yes"))
         checkError(mpv_set_option_string(handle, "idle", "yes"))
         checkError(mpv_set_option_string(handle, "video-rotate", "no"))
+        checkError(mpv_set_option_string(handle, "vd-lavc-dr", "yes"))
+        checkError(mpv_set_option_string(handle, "cache", "yes"))
+        checkError(mpv_set_option_string(handle, "demuxer-max-bytes", "67108864"))
+        checkError(mpv_set_option_string(handle, "demuxer-max-back-bytes", "16777216"))
         checkError(mpv_set_option_string(handle, "subs-match-os-language", "yes"))
         checkError(mpv_set_option_string(handle, "subs-fallback", "yes"))
         checkError(mpv_set_option_string(handle, "sub-ass-override", "scale"))
@@ -211,11 +233,15 @@ final class MPVMetalViewController: UIViewController {
     }
 
     @objc public func enterBackground() {
+        shouldResumeOnForeground = !isPaused()
         pause()
     }
 
     @objc public func enterForeground() {
-        setFlag(MPVProperty.pause, false)
+        if shouldResumeOnForeground {
+            setFlag(MPVProperty.pause, false)
+            shouldResumeOnForeground = false
+        }
     }
 
     // MARK: - Loading
@@ -227,7 +253,11 @@ final class MPVMetalViewController: UIViewController {
     }
 
     func loadFile(_ url: URL, startTime: Double = 0) {
+        pendingURL = url
+        pendingStartTime = startTime
+        lastTimePosDispatch = 0
         guard let mpv else { return }
+        didLoadPending = true
         let target: String
         if url.isFileURL {
             target = url.path
@@ -253,10 +283,12 @@ final class MPVMetalViewController: UIViewController {
     func isPaused() -> Bool { getFlag(MPVProperty.pause) }
 
     func seek(to seconds: Double) {
+        lastTimePosDispatch = 0
         command("seek", args: [String(format: "%.2f", max(0, seconds)), "absolute"], checkForErrors: false)
     }
 
     func seekRelative(_ delta: Double) {
+        lastTimePosDispatch = 0
         command("seek", args: [String(format: "%.2f", delta), "relative"], checkForErrors: false)
     }
 
@@ -430,6 +462,7 @@ final class MPVMetalViewController: UIViewController {
                             DispatchQueue.main.async { [weak self] in
                                 guard let self, let mpv = self.mpv else { return }
                                 self.playDelegate?.propertyChange(mpv: mpv, propertyName: MPVProperty.pause, data: true)
+                                self.playDelegate?.propertyChange(mpv: mpv, propertyName: MPVProperty.eofReached, data: true)
                             }
                         }
                     }
@@ -461,6 +494,13 @@ final class MPVMetalViewController: UIViewController {
                     case MPVProperty.timePos, MPVProperty.duration, MPVProperty.speed:
                         if property.format == MPV_FORMAT_DOUBLE,
                            let val = UnsafePointer<Double>(OpaquePointer(property.data))?.pointee {
+                            if propertyName == MPVProperty.timePos {
+                                let now = CFAbsoluteTimeGetCurrent()
+                                if (now - self.lastTimePosDispatch) < 0.45 && val >= 0.6 {
+                                    continue
+                                }
+                                self.lastTimePosDispatch = now
+                            }
                             DispatchQueue.main.async { [weak self] in
                                 guard let self, let mpv = self.mpv else { return }
                                 self.playDelegate?.propertyChange(mpv: mpv, propertyName: propertyName, data: val)

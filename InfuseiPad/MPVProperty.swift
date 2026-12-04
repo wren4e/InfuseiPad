@@ -16,4 +16,5 @@ struct MPVProperty {
     static let speed = "speed"
     static let trackList = "track-list"
     static let volume = "volume"
+    static let eofReached = "eof-reached"
 }

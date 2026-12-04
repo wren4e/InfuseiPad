@@ -358,6 +358,7 @@ struct AppSettings: Codable, Equatable {
     var hardwareDecoding: Bool = true
     var defaultSpeed: Double = 1.0
     var seekIntervalSeconds: Int = 15
+    var keyboardSeekSeconds: Int = 5
     var autoHideControlsSeconds: Double = 4.0
     var subtitleScale: Double = 1.0
     var subtitleFont: String = "Geeza Pro"
@@ -387,6 +388,7 @@ struct AppSettings: Codable, Equatable {
         hardwareDecoding = try c.decodeIfPresent(Bool.self, forKey: .hardwareDecoding) ?? d.hardwareDecoding
         defaultSpeed = try c.decodeIfPresent(Double.self, forKey: .defaultSpeed) ?? d.defaultSpeed
         seekIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .seekIntervalSeconds) ?? d.seekIntervalSeconds
+        keyboardSeekSeconds = try c.decodeIfPresent(Int.self, forKey: .keyboardSeekSeconds) ?? d.keyboardSeekSeconds
         autoHideControlsSeconds = try c.decodeIfPresent(Double.self, forKey: .autoHideControlsSeconds) ?? d.autoHideControlsSeconds
         subtitleScale = try c.decodeIfPresent(Double.self, forKey: .subtitleScale) ?? d.subtitleScale
         subtitleFont = try c.decodeIfPresent(String.self, forKey: .subtitleFont) ?? d.subtitleFont

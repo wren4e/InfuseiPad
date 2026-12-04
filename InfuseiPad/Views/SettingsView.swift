@@ -260,6 +260,86 @@ struct SettingsView: View {
 
             Divider().background(InfuseTheme.hairline).padding(.leading, 16)
 
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Text("Keyboard Seek (← / →)")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                    Spacer()
+
+                    Button {
+                        store.settings.keyboardSeekSeconds = max(1, store.settings.keyboardSeekSeconds - 1)
+                        store.saveSettings()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 28)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 3) {
+                        TextField(
+                            "5",
+                            value: Binding(
+                                get: { store.settings.keyboardSeekSeconds },
+                                set: { newVal in
+                                    store.settings.keyboardSeekSeconds = max(1, min(300, newVal))
+                                    store.saveSettings()
+                                }
+                            ),
+                            format: .number
+                        )
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.center)
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(InfuseTheme.orange)
+                        .frame(width: 44)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+
+                        Text("sec")
+                            .font(.system(size: 13))
+                            .foregroundStyle(InfuseTheme.textSecondary)
+                    }
+
+                    Button {
+                        store.settings.keyboardSeekSeconds = min(300, store.settings.keyboardSeekSeconds + 1)
+                        store.saveSettings()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 28)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach([3, 4, 5, 10, 15, 30], id: \.self) { sec in
+                        let selected = store.settings.keyboardSeekSeconds == sec
+                        Button {
+                            store.settings.keyboardSeekSeconds = sec
+                            store.saveSettings()
+                        } label: {
+                            Text("\(sec)s")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(selected ? .black : .white.opacity(0.85))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(selected ? InfuseTheme.orange : Color.white.opacity(0.10), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider().background(InfuseTheme.hairline).padding(.leading, 16)
+
             HStack {
                 Text("Default Speed")
                     .font(.system(size: 16))
