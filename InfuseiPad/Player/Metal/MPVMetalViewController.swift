@@ -171,7 +171,10 @@ final class MPVMetalViewController: UIViewController {
         checkError(mpv_set_option_string(handle, "demuxer-max-back-bytes", "16777216"))
         checkError(mpv_set_option_string(handle, "subs-match-os-language", "yes"))
         checkError(mpv_set_option_string(handle, "subs-fallback", "yes"))
-        checkError(mpv_set_option_string(handle, "sub-ass-override", "scale"))
+        checkError(mpv_set_option_string(handle, "sub-codepage", "auto"))
+        checkError(mpv_set_option_string(handle, "sub-ass-shaper", "complex"))
+        checkError(mpv_set_option_string(handle, "sub-vsfilter-bidi-compat", "no"))
+        checkError(mpv_set_option_string(handle, "sub-ass-override", "yes"))
         if !preferredLanguages.isEmpty {
             checkError(mpv_set_option_string(handle, "slang", preferredLanguages))
             checkError(mpv_set_option_string(handle, "alang", preferredLanguages))
@@ -318,14 +321,67 @@ final class MPVMetalViewController: UIViewController {
 
     func addSubtitle(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
-        let path = url.isFileURL ? url.path : url.absoluteString
-        command("sub-add", args: [path, "select"], checkForErrors: false)
+        let loadPath = prepareUTF8SubtitlePathIfNeeded(from: url) ?? (url.isFileURL ? url.path : url.absoluteString)
+        command("sub-add", args: [loadPath, "select"], checkForErrors: false)
         if scoped {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 url.stopAccessingSecurityScopedResource()
             }
         }
         refreshTracksAsync()
+    }
+
+    /// Ensures external text subtitles (including Windows-1256 / ANSI Persian files) are clean UTF-8
+    /// and free of broken Arabic Presentation-Form `ه` or CRLF artifacts before libass shapes them.
+    private func prepareUTF8SubtitlePathIfNeeded(from url: URL) -> String? {
+        guard url.isFileURL else { return nil }
+        let ext = url.pathExtension.lowercased()
+        let textExtensions: Set<String> = ["srt", "vtt", "sub", "txt", "ass", "ssa"]
+        guard textExtensions.contains(ext),
+              let rawData = try? Data(contentsOf: url),
+              !rawData.isEmpty else {
+            return nil
+        }
+
+        let cp1256Encoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.windowsArabic.rawValue)
+            )
+        )
+        let decoded: String
+        if let utf8 = String(data: rawData, encoding: .utf8) {
+            decoded = utf8
+        } else if let utf16 = String(data: rawData, encoding: .utf16) {
+            decoded = utf16
+        } else if let cp1256 = String(data: rawData, encoding: cp1256Encoding) {
+            decoded = cp1256
+        } else {
+            return nil
+        }
+
+        var normalized = decoded
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        if ext != "ass" && ext != "ssa" {
+            // Normalize standalone presentation forms of Heh back to standard U+0647 so HarfBuzz joins contextual forms
+            normalized = normalized
+                .replacingOccurrences(of: "\u{FEE9}", with: "\u{0647}")
+                .replacingOccurrences(of: "\u{FEEA}", with: "\u{0647}")
+                .replacingOccurrences(of: "\u{FEEB}", with: "\u{0647}")
+                .replacingOccurrences(of: "\u{FEEC}", with: "\u{0647}")
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DimSubtitles", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safeName = "\(UUID().uuidString).\(ext)"
+        let outURL = dir.appendingPathComponent(safeName)
+        guard let utf8Out = normalized.data(using: .utf8),
+              (try? utf8Out.write(to: outURL, options: .atomic)) != nil else {
+            return nil
+        }
+        return outURL.path
     }
 
     func setSubtitleScale(_ scale: Double) {

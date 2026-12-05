@@ -25,6 +25,7 @@ struct SettingsView: View {
     }
 
     private let subtitleFonts = [
+        "Vazirmatn",
         "Rubik",
         "Geeza Pro",
         "SF Pro",
@@ -374,7 +375,7 @@ struct SettingsView: View {
                     Spacer()
                     Picker("", selection: binding(\.subtitleFont)) {
                         ForEach(subtitleFonts, id: \.self) { font in
-                            Text(font == "Rubik" ? "Rubik (Google Persian)" : font).tag(font)
+                            Text(fontDisplayLabel(font)).tag(font)
                         }
                     }
                     .tint(InfuseTheme.orange)
@@ -558,7 +559,7 @@ struct SettingsView: View {
 
             Button {
                 store.settings.subtitleScale = 1.0
-                store.settings.subtitleFont = "Geeza Pro"
+                store.settings.subtitleFont = "Vazirmatn"
                 store.settings.subtitleWeight = SubtitleWeight.regular.rawValue
                 store.settings.subtitleColorHex = "#FFFFFF"
                 store.settings.subtitleShadowOffset = 1.5
@@ -596,7 +597,7 @@ struct SettingsView: View {
                     endPoint: .bottomTrailing
                 )
 
-                Text("زیرنویس فارسی نمونه · Sample Subtitle")
+                Text("زیرنویس فارسی نمونه · خانهٔ ستاره‌ها · Sample")
                     .font(sampleFont)
                     .foregroundStyle(color)
                     .shadow(
@@ -737,6 +738,14 @@ struct SettingsView: View {
             infoRow("Supported Formats", "MKV, MP4, MOV, AVI, HEVC, AV1, DTS, ASS/SRT")
         }
         .infuseCardSurface(cornerRadius: 14)
+    }
+
+    private func fontDisplayLabel(_ font: String) -> String {
+        switch font {
+        case "Vazirmatn": return "Vazirmatn (Persian Pro)"
+        case "Rubik": return "Rubik"
+        default: return font
+        }
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {

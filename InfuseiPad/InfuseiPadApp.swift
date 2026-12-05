@@ -23,8 +23,11 @@ struct InfuseiPadApp: App {
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active || phase == .background {
-                        store.scheduleWidgetSync(delayNanoseconds: phase == .background ? 0 : 150_000_000)
+                    if phase == .active {
+                        store.refreshLocalFilesOnForeground()
+                        store.scheduleWidgetSync(delayNanoseconds: 150_000_000)
+                    } else if phase == .background {
+                        store.scheduleWidgetSync(delayNanoseconds: 0)
                     }
                 }
         }

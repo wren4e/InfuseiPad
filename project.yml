@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.9.0"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "0.9.1"
+    CURRENT_PROJECT_VERSION: "13"
 
 targets:
   InfuseiPad:
@@ -70,6 +70,13 @@ targets:
               - UISceneConfigurationName: ExternalDisplay
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate
         UIAppFonts:
+          - Vazirmatn-Light.ttf
+          - Vazirmatn-Regular.ttf
+          - Vazirmatn-Medium.ttf
+          - Vazirmatn-SemiBold.ttf
+          - Vazirmatn-Bold.ttf
+          - Vazirmatn-ExtraBold.ttf
+          - Vazirmatn-Black.ttf
           - Rubik-Light.ttf
           - Rubik-Regular.ttf
           - Rubik-Medium.ttf

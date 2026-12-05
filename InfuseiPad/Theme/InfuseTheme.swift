@@ -79,8 +79,8 @@ extension SubtitleWeight {
     }
 
     func previewFont(family: String, size: CGFloat) -> Font {
-        if family == "Rubik" {
-            return Font.custom(rubikPostScriptName, size: size)
+        if let postScript = bundledPostScriptName(for: family) {
+            return Font.custom(postScript, size: size)
         }
         if family == "SF Pro" {
             return Font.system(size: size, weight: swiftUIWeight)

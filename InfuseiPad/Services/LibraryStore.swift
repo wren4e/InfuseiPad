@@ -17,9 +17,11 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var prioritizedSliderEntries: [LibraryEntry] = []
 
     private let settingsKey = "infuseipad_settings_v2"
+    private let migratedVazirmatnKey = "didMigrateVazirmatnDefault_091"
     private let ioQueue = DispatchQueue(label: "dim.librarystore.io", qos: .utility)
     private var activeScopedURLs: [URL] = []
     private var widgetSyncTask: Task<Void, Never>?
+    private var lastForegroundScanAt: Date = .distantPast
     private var pendingDeepLink: (host: String, itemId: String?, title: String?)?
     private var deepLinkPlayTask: Task<Void, Never>?
 
@@ -67,11 +69,20 @@ final class LibraryStore: ObservableObject {
         rebuildDerivedEntries()
         scheduleWidgetSync(delayNanoseconds: 500_000_000)
         Task(priority: .utility) {
-            await prefetchCachedArtwork()
             await scanAllLocalSources()
             attemptPendingDeepLink()
+            await prefetchCachedArtwork()
             await backfillMissingLogos()
             scheduleWidgetSync(delayNanoseconds: 500_000_000)
+        }
+    }
+
+    func refreshLocalFilesOnForeground() {
+        let now = Date()
+        guard !isScanning, now.timeIntervalSince(lastForegroundScanAt) >= 3.0 else { return }
+        lastForegroundScanAt = now
+        Task(priority: .utility) {
+            await scanAllLocalSources()
         }
     }
 
@@ -80,6 +91,15 @@ final class LibraryStore: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: settingsKey),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = decoded
+        }
+        if !UserDefaults.standard.bool(forKey: migratedVazirmatnKey) {
+            UserDefaults.standard.set(true, forKey: migratedVazirmatnKey)
+            if settings.subtitleFont == "Geeza Pro" || settings.subtitleFont == "Rubik" {
+                settings.subtitleFont = "Vazirmatn"
+                if let encoded = try? JSONEncoder().encode(settings) {
+                    UserDefaults.standard.set(encoded, forKey: settingsKey)
+                }
+            }
         }
     }
 
@@ -427,6 +447,7 @@ final class LibraryStore: ObservableObject {
 
     func scanAllLocalSources() async {
         isScanning = true
+        lastForegroundScanAt = Date()
         defer { isScanning = false }
 
         for src in sources where src.type == .appDocuments || src.type == .localFolder {
@@ -451,9 +472,16 @@ final class LibraryStore: ObservableObject {
         guard let folder = targetURL else { return }
         defer { if needStop { folder.stopAccessingSecurityScopedResource() } }
 
+        // Only prune missing files once we verify the folder itself is currently mounted & readable
+        let folderIsReachable = FileManager.default.fileExists(atPath: folder.path)
+            && ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil)
+
         var found: [MediaItem] = []
+        var didEnumerate = false
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
-        if let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+        if folderIsReachable,
+           let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+            didEnumerate = true
             while let fileURL = enumerator.nextObject() as? URL {
                 if FilenameParser.isVideoFile(fileURL) {
                     found.append(buildMediaItem(from: fileURL, sourceId: source.id))
@@ -461,9 +489,13 @@ final class LibraryStore: ObservableObject {
             }
         }
 
+        if folderIsReachable && didEnumerate {
+            pruneMissingItems(for: source, found: found)
+        }
+
         upsertItems(found)
         if let idx = sources.firstIndex(where: { $0.id == source.id }) {
-            sources[idx].itemCount = found.count
+            sources[idx].itemCount = items(for: sources[idx]).count
         }
         saveState()
 
@@ -477,6 +509,68 @@ final class LibraryStore: ObservableObject {
             await ensureFallbackBackdropFrame(itemId: item.id)
         }
         await prefetchCachedArtwork()
+    }
+
+    private func pruneMissingItems(for source: SavedSource, found: [MediaItem]) {
+        let foundIDs = Set(found.map(\.id))
+        let foundStandardPaths: Set<String> = Set(found.compactMap {
+            guard let s = $0.localFileURLString, let u = URL(string: s) else { return nil }
+            return u.standardizedFileURL.path
+        })
+        let foundDocRelPaths: Set<String> = source.type == .appDocuments
+            ? Set(found.compactMap { documentsRelativeSubpath($0.localFileURLString) })
+            : []
+
+        var removedItems: [MediaItem] = []
+        items.removeAll { existing in
+            guard !existing.isDemo else { return false }
+            let belongsToSource: Bool = {
+                if existing.sourceId == source.id { return true }
+                if source.type == .appDocuments, existing.sourceId == nil,
+                   documentsRelativeSubpath(existing.localFileURLString) != nil {
+                    return true
+                }
+                return false
+            }()
+            guard belongsToSource else { return false }
+            guard existing.localFileURLString != nil else { return false }
+
+            if foundIDs.contains(existing.id) { return false }
+            if let s = existing.localFileURLString, let u = URL(string: s),
+               foundStandardPaths.contains(u.standardizedFileURL.path) {
+                return false
+            }
+            if source.type == .appDocuments,
+               let rel = documentsRelativeSubpath(existing.localFileURLString),
+               foundDocRelPaths.contains(rel) {
+                return false
+            }
+
+            removedItems.append(existing)
+            return true
+        }
+
+        if let sel = selectedDetailItem, removedItems.contains(where: { $0.id == sel.id }) {
+            if sel.mediaType == .episode {
+                let remaining = episodesForSeries(of: sel)
+                selectedDetailItem = remaining.first
+            } else {
+                selectedDetailItem = nil
+            }
+        }
+    }
+
+    private func documentsRelativeSubpath(_ urlString: String?) -> String? {
+        guard let urlString, let url = URL(string: urlString), url.isFileURL else { return nil }
+        let path = url.standardizedFileURL.path
+        if let range = path.range(of: "/Documents/") {
+            return String(path[range.upperBound...])
+        }
+        let docPath = appDocumentsURL.standardizedFileURL.path
+        if path.hasPrefix(docPath + "/") {
+            return String(path.dropFirst(docPath.count + 1))
+        }
+        return nil
     }
 
     // MARK: - Network Sources (WebDAV / Jellyfin / Direct URL)
@@ -885,6 +979,12 @@ final class LibraryStore: ObservableObject {
                 updated.logoURLString = old.logoURLString ?? item.logoURLString
                 updated.posterPath = old.posterPath ?? item.posterPath
                 updated.backdropPath = old.backdropPath ?? item.backdropPath
+                updated.seasonPosterURLStrings = old.seasonPosterURLStrings ?? item.seasonPosterURLStrings
+                updated.seasonBackdropURLStrings = old.seasonBackdropURLStrings ?? item.seasonBackdropURLStrings
+                updated.posterCandidates = old.posterCandidates ?? item.posterCandidates
+                updated.backdropCandidates = old.backdropCandidates ?? item.backdropCandidates
+                updated.hasCustomPoster = old.hasCustomPoster
+                updated.hasCustomBackdrop = old.hasCustomBackdrop
                 if old.duration > 0 { updated.duration = old.duration }
                 if !old.genres.isEmpty { updated.genres = old.genres }
                 items[idx] = updated
@@ -981,13 +1081,170 @@ final class LibraryStore: ObservableObject {
         if !meta.genres.isEmpty && items[currentIdx].genres.isEmpty { items[currentIdx].genres = meta.genres }
         if let cr = meta.contentRating, items[currentIdx].contentRating == nil { items[currentIdx].contentRating = cr }
         if let rt = meta.ratingText, items[currentIdx].ratingText == nil { items[currentIdx].ratingText = rt }
-        if let p = meta.posterURLString { items[currentIdx].posterURLString = p }
-        if let b = meta.backdropURLString { items[currentIdx].backdropURLString = b }
+        if !items[currentIdx].hasCustomPoster, let p = meta.posterURLString { items[currentIdx].posterURLString = p }
+        if !items[currentIdx].hasCustomBackdrop, let b = meta.backdropURLString { items[currentIdx].backdropURLString = b }
         if let es = meta.episodeStillURLString { items[currentIdx].episodeStillURLString = es }
         if let logo = meta.logoURLString { items[currentIdx].logoURLString = logo }
-        if let bp = meta.backdropPath { items[currentIdx].backdropPath = bp }
+        if !items[currentIdx].hasCustomBackdrop, let bp = meta.backdropPath { items[currentIdx].backdropPath = bp }
+        if !meta.posterCandidates.isEmpty { items[currentIdx].posterCandidates = meta.posterCandidates }
+        if !meta.backdropCandidates.isEmpty { items[currentIdx].backdropCandidates = meta.backdropCandidates }
+        if !meta.seasonPosters.isEmpty {
+            var merged = items[currentIdx].seasonPosterURLStrings ?? [:]
+            for (k, v) in meta.seasonPosters where merged[k] == nil { merged[k] = v }
+            items[currentIdx].seasonPosterURLStrings = merged
+        }
+        if !meta.seasonBackdrops.isEmpty {
+            var merged = items[currentIdx].seasonBackdropURLStrings ?? [:]
+            for (k, v) in meta.seasonBackdrops where merged[k] == nil { merged[k] = v }
+            items[currentIdx].seasonBackdropURLStrings = merged
+        }
         if let y = meta.year, items[currentIdx].year == nil { items[currentIdx].year = y }
         refreshSelectedIfNeeded(items[currentIdx])
         saveState()
+    }
+
+    // MARK: - Artwork Gallery & Season Artwork Selection
+    func mergeArtworkGallery(_ gallery: ArtworkGalleryResult, for target: MediaItem) {
+        let isSeries = (target.mediaType == .episode)
+        let targetKey = (target.seriesTitle ?? target.title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        for idx in items.indices {
+            let matches: Bool
+            if isSeries {
+                let k = (items[idx].seriesTitle ?? items[idx].title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                matches = (items[idx].mediaType == .episode && k == targetKey)
+            } else {
+                matches = (items[idx].id == target.id)
+            }
+            guard matches else { continue }
+
+            if !gallery.posters.isEmpty {
+                items[idx].posterCandidates = gallery.posters
+            }
+            if !gallery.backdrops.isEmpty {
+                items[idx].backdropCandidates = gallery.backdrops
+            }
+            if !gallery.seasonPosters.isEmpty {
+                var sp = items[idx].seasonPosterURLStrings ?? [:]
+                for (s, url) in gallery.seasonPosters where sp[s] == nil {
+                    sp[s] = url
+                }
+                items[idx].seasonPosterURLStrings = sp
+            }
+            if !gallery.seasonBackdrops.isEmpty {
+                var sb = items[idx].seasonBackdropURLStrings ?? [:]
+                for (s, url) in gallery.seasonBackdrops where sb[s] == nil {
+                    sb[s] = url
+                }
+                items[idx].seasonBackdropURLStrings = sb
+            }
+        }
+        if let sel = selectedDetailItem, let updatedSel = items.first(where: { $0.id == sel.id }) {
+            selectedDetailItem = updatedSel
+        }
+        saveState()
+    }
+
+    func applyCustomArtwork(
+        for target: MediaItem,
+        season: Int?,
+        posterURL: String?,
+        backdropURL: String?,
+        applyToAllSeasons: Bool
+    ) async {
+        var toPrefetch: [String?] = [posterURL, backdropURL]
+        let isSeries = (target.mediaType == .episode)
+        let targetKey = (target.seriesTitle ?? target.title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        for idx in items.indices {
+            let matches: Bool
+            if isSeries {
+                let k = (items[idx].seriesTitle ?? items[idx].title).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                matches = (items[idx].mediaType == .episode && k == targetKey)
+            } else {
+                matches = (items[idx].id == target.id)
+            }
+            guard matches else { continue }
+
+            if let p = posterURL {
+                if isSeries, let s = season, !applyToAllSeasons {
+                    var sp = items[idx].seasonPosterURLStrings ?? [:]
+                    sp[s] = p
+                    items[idx].seasonPosterURLStrings = sp
+                    if (items[idx].season ?? 1) == s {
+                        items[idx].posterURLString = p
+                        items[idx].posterPath = nil
+                        items[idx].hasCustomPoster = true
+                    }
+                } else {
+                    items[idx].posterURLString = p
+                    items[idx].posterPath = nil
+                    items[idx].hasCustomPoster = true
+                    if isSeries, let s = season {
+                        var sp = items[idx].seasonPosterURLStrings ?? [:]
+                        sp[s] = p
+                        items[idx].seasonPosterURLStrings = sp
+                    }
+                }
+            }
+
+            if let b = backdropURL {
+                if isSeries, let s = season, !applyToAllSeasons {
+                    var sb = items[idx].seasonBackdropURLStrings ?? [:]
+                    sb[s] = b
+                    items[idx].seasonBackdropURLStrings = sb
+                    if (items[idx].season ?? 1) == s {
+                        items[idx].backdropURLString = b
+                        items[idx].backdropPath = nil
+                        items[idx].hasCustomBackdrop = true
+                    }
+                } else {
+                    items[idx].backdropURLString = b
+                    items[idx].backdropPath = nil
+                    items[idx].hasCustomBackdrop = true
+                    if isSeries, let s = season {
+                        var sb = items[idx].seasonBackdropURLStrings ?? [:]
+                        sb[s] = b
+                        items[idx].seasonBackdropURLStrings = sb
+                    }
+                }
+            }
+        }
+
+        toPrefetch.removeAll { $0 == nil }
+        await ArtworkCache.shared.prefetch(urlStrings: toPrefetch)
+
+        if let sel = selectedDetailItem, let updatedSel = items.first(where: { $0.id == sel.id }) {
+            selectedDetailItem = updatedSel
+        }
+        saveState(syncWidget: true)
+    }
+
+    func seasonArtworkDisplayItem(from episodes: [MediaItem], season: Int, fallback: MediaItem) -> MediaItem {
+        let seasonEps = episodes.filter { ($0.season ?? 1) == season }
+        var base = seasonEps.first(where: { $0.isInProgress })
+            ?? seasonEps.first(where: { !$0.isWatched })
+            ?? seasonEps.first
+            ?? fallback
+
+        // Prefer season-specific artwork when available or explicitly customized for this season
+        let allSeasonPosters = episodes.compactMap(\.seasonPosterURLStrings).reduce(into: [Int: String]()) { acc, dict in
+            for (k, v) in dict where acc[k] == nil { acc[k] = v }
+        }
+        let allSeasonBackdrops = episodes.compactMap(\.seasonBackdropURLStrings).reduce(into: [Int: String]()) { acc, dict in
+            for (k, v) in dict where acc[k] == nil { acc[k] = v }
+        }
+
+        if !base.hasCustomPoster, let sp = allSeasonPosters[season] {
+            base.posterURLString = sp
+        }
+        if !base.hasCustomBackdrop {
+            if let sb = allSeasonBackdrops[season] {
+                base.backdropURLString = sb
+            } else if let seasonStill = seasonEps.compactMap(\.episodeStillURLString).first {
+                base.backdropURLString = seasonStill
+            }
+        }
+        return base
     }
 }

@@ -8,6 +8,7 @@ struct MediaDetailView: View {
     @State private var expandOverview = false
     @State private var selectedSeason: Int?
     @State private var showMoreMenu = false
+    @State private var showArtworkPicker = false
     @State private var showDeleteAlert = false
     @State private var deleteTargets: [MediaItem] = []
 
@@ -21,15 +22,34 @@ struct MediaDetailView: View {
     }
 
     private var availableSeasons: [Int] {
-        Array(Set(relatedEpisodes.compactMap { $0.season })).sorted()
+        let seasons = Array(Set(relatedEpisodes.compactMap { $0.season ?? 1 })).sorted()
+        return seasons.isEmpty && !relatedEpisodes.isEmpty ? [1] : seasons
     }
 
     private var activeSeason: Int {
-        selectedSeason ?? currentItem.season ?? availableSeasons.first ?? 1
+        if let selectedSeason, availableSeasons.contains(selectedSeason) {
+            return selectedSeason
+        }
+        if let itemSeason = currentItem.season, availableSeasons.contains(itemSeason) {
+            return itemSeason
+        }
+        return availableSeasons.first ?? 1
     }
 
     private var seasonEpisodes: [MediaItem] {
         relatedEpisodes.filter { ($0.season ?? 1) == activeSeason }
+    }
+
+    /// Item driving Hero backdrop, title metadata, and primary Play button (switches cleanly per selected season).
+    private var displayedItem: MediaItem {
+        guard currentItem.mediaType == .episode, !relatedEpisodes.isEmpty else {
+            return currentItem
+        }
+        return store.seasonArtworkDisplayItem(
+            from: relatedEpisodes,
+            season: activeSeason,
+            fallback: currentItem
+        )
     }
 
     var body: some View {
@@ -67,19 +87,22 @@ struct MediaDetailView: View {
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .confirmationDialog("Options", isPresented: $showMoreMenu, titleVisibility: .visible) {
-                Button(currentItem.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
-                    store.toggleWatched(currentItem.id)
+                Button("Choose Cover & Backdrop") {
+                    showArtworkPicker = true
                 }
-                Button(currentItem.isFavorite ? "Remove Favorite" : "Add to Favorites") {
-                    store.toggleFavorite(currentItem.id)
+                Button(displayedItem.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
+                    store.toggleWatched(displayedItem.id)
+                }
+                Button(displayedItem.isFavorite ? "Remove Favorite" : "Add to Favorites") {
+                    store.toggleFavorite(displayedItem.id)
                 }
                 Button("Refresh Metadata") {
-                    Task { await store.enrichItemMetadata(itemId: currentItem.id, forceRefresh: true) }
+                    Task { await store.enrichItemMetadata(itemId: displayedItem.id, forceRefresh: true) }
                 }
-                if currentItem.localFileURLString != nil {
+                if displayedItem.localFileURLString != nil {
                     if relatedEpisodes.count > 1 {
                         Button("Move Episode to Recycle Bin", role: .destructive) {
-                            deleteTargets = [currentItem]
+                            deleteTargets = [displayedItem]
                             showDeleteAlert = true
                         }
                         Button("Move Series to Recycle Bin (\(relatedEpisodes.count))", role: .destructive) {
@@ -88,17 +111,26 @@ struct MediaDetailView: View {
                         }
                     } else {
                         Button("Move File to Recycle Bin", role: .destructive) {
-                            deleteTargets = [currentItem]
+                            deleteTargets = [displayedItem]
                             showDeleteAlert = true
                         }
                     }
                 } else {
                     Button("Remove from Library", role: .destructive) {
-                        deleteTargets = relatedEpisodes.count > 1 ? relatedEpisodes : [currentItem]
+                        deleteTargets = relatedEpisodes.count > 1 ? relatedEpisodes : [displayedItem]
                         showDeleteAlert = true
                     }
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .sheet(isPresented: $showArtworkPicker) {
+                ArtworkPickerSheet(
+                    item: displayedItem,
+                    season: relatedEpisodes.isEmpty ? nil : activeSeason,
+                    hasMultipleSeasons: availableSeasons.count > 1
+                )
+                .environmentObject(store)
+                .preferredColorScheme(.dark)
             }
             .alert("Move to Recycle Bin?", isPresented: $showDeleteAlert) {
                 Button("Move to Recycle Bin", role: .destructive) {
@@ -131,7 +163,8 @@ struct MediaDetailView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 660)
                 .overlay {
-                    ArtworkImageView(item: currentItem, isBackdrop: true)
+                    ArtworkImageView(item: displayedItem, isBackdrop: true)
+                        .id("\(displayedItem.id)_\(activeSeason)_\(displayedItem.backdropURLString ?? "")")
                 }
                 .clipped()
 
@@ -161,31 +194,40 @@ struct MediaDetailView: View {
 
     private var leftActionColumn: some View {
         VStack(alignment: .center, spacing: 16) {
-            TitleLogoView(item: currentItem, maxWidth: 320, maxHeight: 104)
+            TitleLogoView(item: displayedItem, maxWidth: 320, maxHeight: 104)
 
-            InfusePlayCapsuleButton(item: currentItem) {
-                store.playItem(currentItem)
+            InfusePlayCapsuleButton(item: displayedItem) {
+                store.playItem(displayedItem)
             }
 
             HStack(spacing: 0) {
                 circleActionButton(
-                    icon: currentItem.isWatched ? "eye.fill" : "eye",
-                    isActive: currentItem.isWatched
-                ) { store.toggleWatched(currentItem.id) }
+                    icon: displayedItem.isWatched ? "eye.fill" : "eye",
+                    isActive: displayedItem.isWatched
+                ) { store.toggleWatched(displayedItem.id) }
 
                 Spacer()
 
                 circleActionButton(
-                    icon: currentItem.isBookmarked ? "bookmark.fill" : "bookmark",
-                    isActive: currentItem.isBookmarked
-                ) { store.toggleBookmark(currentItem.id) }
+                    icon: displayedItem.isBookmarked ? "bookmark.fill" : "bookmark",
+                    isActive: displayedItem.isBookmarked
+                ) { store.toggleBookmark(displayedItem.id) }
 
                 Spacer()
 
                 circleActionButton(
-                    icon: currentItem.isFavorite ? "star.fill" : "star",
-                    isActive: currentItem.isFavorite
-                ) { store.toggleFavorite(currentItem.id) }
+                    icon: displayedItem.isFavorite ? "star.fill" : "star",
+                    isActive: displayedItem.isFavorite
+                ) { store.toggleFavorite(displayedItem.id) }
+
+                Spacer()
+
+                circleActionButton(
+                    icon: "photo.on.rectangle.angled",
+                    isActive: false
+                ) {
+                    showArtworkPicker = true
+                }
 
                 Spacer()
 
@@ -193,32 +235,25 @@ struct MediaDetailView: View {
                     icon: "arrow.clockwise",
                     isActive: false
                 ) {
-                    Task { await store.enrichItemMetadata(itemId: currentItem.id, forceRefresh: true) }
+                    Task { await store.enrichItemMetadata(itemId: displayedItem.id, forceRefresh: true) }
                 }
-
-                Spacer()
-
-                circleActionButton(
-                    icon: "play.rectangle",
-                    isActive: false
-                ) { store.playItem(currentItem) }
             }
         }
     }
 
     private var rightMetadataColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if currentItem.mediaType == .episode, let s = currentItem.season, let e = currentItem.episode {
-                Text("S\(s) • E\(e)\(currentItem.episodeTitle.map { " - \($0)" } ?? "")")
+            if displayedItem.mediaType == .episode, let s = displayedItem.season, let e = displayedItem.episode {
+                Text("S\(s) • E\(e)\(displayedItem.episodeTitle.map { " - \($0)" } ?? "")")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(.white)
             } else {
-                Text(currentItem.title)
+                Text(displayedItem.title)
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
             }
 
-            if let overview = currentItem.overview, !overview.isEmpty {
+            if let overview = displayedItem.overview, !overview.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(overview)
                         .font(.system(size: 14.5))
@@ -236,34 +271,34 @@ struct MediaDetailView: View {
             }
 
             HStack(spacing: 12) {
-                if !currentItem.formattedDuration.isEmpty {
-                    Text(currentItem.formattedDuration)
+                if !displayedItem.formattedDuration.isEmpty {
+                    Text(displayedItem.formattedDuration)
                 }
-                if let year = currentItem.year {
+                if let year = displayedItem.year {
                     Text("\(year)")
                 }
-                if let cr = currentItem.contentRating {
+                if let cr = displayedItem.contentRating {
                     Text(cr)
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(InfuseTheme.textSecondary.opacity(0.6), lineWidth: 1))
                 }
-                if let res = currentItem.resolutionBadge {
+                if let res = displayedItem.resolutionBadge {
                     Text(res)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(InfuseTheme.textSecondary.opacity(0.6), lineWidth: 1))
                 }
-                if !currentItem.genres.isEmpty {
-                    Text(currentItem.genres.prefix(2).joined(separator: ", "))
+                if !displayedItem.genres.isEmpty {
+                    Text(displayedItem.genres.prefix(2).joined(separator: ", "))
                 }
             }
             .font(.system(size: 13))
             .foregroundStyle(InfuseTheme.textSecondary)
 
             HStack(spacing: 16) {
-                if let rating = currentItem.ratingText {
+                if let rating = displayedItem.ratingText {
                     HStack(spacing: 6) {
                         Text("RATING")
                             .font(.system(size: 10, weight: .heavy))
@@ -276,7 +311,7 @@ struct MediaDetailView: View {
                             .foregroundStyle(.white)
                     }
                 }
-                if let codec = currentItem.codecBadge {
+                if let codec = displayedItem.codecBadge {
                     Text(codec)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(InfuseTheme.orange)
@@ -338,7 +373,7 @@ struct MediaDetailView: View {
                                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                                                 .overlay(
                                                     RoundedRectangle(cornerRadius: 12)
-                                                        .strokeBorder(ep.id == currentItem.id ? InfuseTheme.orange : Color.white.opacity(0.1), lineWidth: ep.id == currentItem.id ? 2 : 0.6)
+                                                        .strokeBorder(ep.id == displayedItem.id ? InfuseTheme.orange : Color.white.opacity(0.1), lineWidth: ep.id == displayedItem.id ? 2 : 0.6)
                                                 )
 
                                             if ep.progress > 0 {
@@ -384,12 +419,12 @@ struct MediaDetailView: View {
                     .foregroundStyle(.white)
 
                 VStack(spacing: 0) {
-                    detailInfoRow(label: "Filename", value: currentItem.originalFilename)
+                    detailInfoRow(label: "Filename", value: displayedItem.originalFilename)
                     Divider().background(InfuseTheme.hairline)
-                    detailInfoRow(label: "Size", value: currentItem.formattedFileSize)
-                    if let codec = currentItem.codecBadge {
+                    detailInfoRow(label: "Size", value: displayedItem.formattedFileSize)
+                    if let codec = displayedItem.codecBadge {
                         Divider().background(InfuseTheme.hairline)
-                        detailInfoRow(label: "Format", value: "\(currentItem.resolutionBadge ?? "") \(codec)".trimmingCharacters(in: .whitespaces))
+                        detailInfoRow(label: "Format", value: "\(displayedItem.resolutionBadge ?? "") \(codec)".trimmingCharacters(in: .whitespaces))
                     }
                 }
                 .background(InfuseTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 12))
@@ -424,5 +459,195 @@ struct MediaDetailView: View {
                 .infuseGlass(in: Circle(), interactive: true, tint: isActive ? .white : nil)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Interactive Cover (Poster) & Backdrop Picker Sheet
+private struct ArtworkPickerSheet: View {
+    @EnvironmentObject var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+
+    let item: MediaItem
+    let season: Int?
+    let hasMultipleSeasons: Bool
+
+    enum ArtworkKind: String, CaseIterable {
+        case poster = "Cover Poster"
+        case backdrop = "Backdrop Image"
+    }
+
+    @State private var selectedKind: ArtworkKind = .poster
+    @State private var posterURLs: [String] = []
+    @State private var backdropURLs: [String] = []
+    @State private var selectedPosterURL: String?
+    @State private var selectedBackdropURL: String?
+    @State private var applyToAllSeasons: Bool = false
+    @State private var isLoading = true
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                InfuseTheme.oledBlack.ignoresSafeArea()
+
+                VStack(spacing: 16) {
+                    Picker("Artwork Type", selection: $selectedKind) {
+                        ForEach(ArtworkKind.allCases, id: \.self) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+
+                    if let season, hasMultipleSeasons {
+                        Toggle("Apply to All Seasons (instead of Season \(season) only)", isOn: $applyToAllSeasons)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white)
+                            .tint(InfuseTheme.orange)
+                            .padding(.horizontal, 20)
+                    }
+
+                    if isLoading {
+                        VStack(spacing: 10) {
+                            Spacer()
+                            ProgressView().tint(.white)
+                            Text("Finding available artwork…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(InfuseTheme.textSecondary)
+                            Spacer()
+                        }
+                    } else {
+                        let urls = selectedKind == .poster ? posterURLs : backdropURLs
+                        if urls.isEmpty {
+                            VStack(spacing: 10) {
+                                Spacer()
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.system(size: 38, weight: .light))
+                                    .foregroundStyle(InfuseTheme.textSecondary)
+                                Text("No extra \(selectedKind == .poster ? "posters" : "backdrops") found online.")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(InfuseTheme.textSecondary)
+                                Text("You can also add a free TMDB API key in Settings -> Metadata & Artwork for dozens more posters and backdrops.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(InfuseTheme.textSecondary.opacity(0.8))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 36)
+                                Spacer()
+                            }
+                        } else {
+                            let isPoster = (selectedKind == .poster)
+                            let columns = Array(
+                                repeating: GridItem(.flexible(), spacing: 14),
+                                count: isPoster ? 3 : 2
+                            )
+                            ScrollView {
+                                LazyVGrid(columns: columns, spacing: 14) {
+                                    ForEach(urls, id: \.self) { urlStr in
+                                        let isSelected = isPoster
+                                            ? (selectedPosterURL == urlStr)
+                                            : (selectedBackdropURL == urlStr)
+
+                                        Button {
+                                            Task {
+                                                if isPoster {
+                                                    selectedPosterURL = urlStr
+                                                    await store.applyCustomArtwork(
+                                                        for: item,
+                                                        season: season,
+                                                        posterURL: urlStr,
+                                                        backdropURL: nil,
+                                                        applyToAllSeasons: applyToAllSeasons
+                                                    )
+                                                } else {
+                                                    selectedBackdropURL = urlStr
+                                                    await store.applyCustomArtwork(
+                                                        for: item,
+                                                        season: season,
+                                                        posterURL: nil,
+                                                        backdropURL: urlStr,
+                                                        applyToAllSeasons: applyToAllSeasons
+                                                    )
+                                                }
+                                            }
+                                        } label: {
+                                            ZStack(alignment: .topTrailing) {
+                                                Color.clear
+                                                    .aspectRatio(isPoster ? 2.0 / 3.0 : 16.0 / 9.0, contentMode: .fit)
+                                                    .overlay {
+                                                        ArtworkCandidateThumbnail(urlString: urlStr)
+                                                    }
+                                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                            .strokeBorder(
+                                                                isSelected ? InfuseTheme.orange : Color.white.opacity(0.14),
+                                                                lineWidth: isSelected ? 3 : 0.8
+                                                            )
+                                                    )
+
+                                                if isSelected {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .font(.system(size: 22))
+                                                        .foregroundStyle(InfuseTheme.orange, .white)
+                                                        .padding(8)
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 24)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 10)
+            }
+            .navigationTitle(season.map { "\(item.seriesTitle ?? item.title) · Season \($0)" } ?? item.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(InfuseTheme.orange)
+                }
+            }
+            .task {
+                selectedPosterURL = item.posterURLString
+                selectedBackdropURL = item.backdropURLString
+                let gallery = await MetadataService.shared.fetchArtworkGallery(
+                    for: item,
+                    season: season,
+                    tmdbApiKey: store.settings.tmdbApiKey
+                )
+                posterURLs = gallery.posters
+                backdropURLs = gallery.backdrops
+                store.mergeArtworkGallery(gallery, for: item)
+                isLoading = false
+            }
+        }
+    }
+}
+
+private struct ArtworkCandidateThumbnail: View {
+    let urlString: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            InfuseTheme.surfaceCard
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ProgressView().tint(.white.opacity(0.6))
+            }
+        }
+        .clipped()
+        .task(id: urlString) {
+            guard let url = URL(string: urlString) else { return }
+            image = ArtworkCache.shared.memoryImage(for: url) ?? await ArtworkCache.shared.image(for: url)
+        }
     }
 }

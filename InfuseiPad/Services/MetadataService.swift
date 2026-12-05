@@ -16,7 +16,18 @@ struct EnrichedMetadata {
     var logoURLString: String?
     var posterPath: String?
     var backdropPath: String?
+    var posterCandidates: [String] = []
+    var backdropCandidates: [String] = []
+    var seasonPosters: [Int: String] = [:]
+    var seasonBackdrops: [Int: String] = [:]
     var duration: Double = 0
+}
+
+struct ArtworkGalleryResult {
+    var posters: [String] = []
+    var backdrops: [String] = []
+    var seasonPosters: [Int: String] = [:]
+    var seasonBackdrops: [Int: String] = [:]
 }
 
 actor MetadataService {
@@ -114,12 +125,24 @@ actor MetadataService {
         // 2. TMDB if user provided key
         let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
-            if let tmdb = await fetchTMDB(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, apiKey: trimmedKey) {
+            if let tmdb = await fetchTMDB(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, season: item.season, apiKey: trimmedKey) {
                 if let o = tmdb.overview, !o.isEmpty { meta.overview = o }
                 if !tmdb.genres.isEmpty { meta.genres = tmdb.genres }
                 if let r = tmdb.ratingText { meta.ratingText = r }
-                if let p = tmdb.posterURLString { meta.posterURLString = p }
-                if let b = tmdb.backdropURLString { meta.backdropURLString = b }
+                if let season = item.season, let sp = tmdb.seasonPosters[season] {
+                    meta.posterURLString = sp
+                } else if let p = tmdb.posterURLString {
+                    meta.posterURLString = p
+                }
+                if let season = item.season, let sb = tmdb.seasonBackdrops[season] {
+                    meta.backdropURLString = sb
+                } else if let b = tmdb.backdropURLString {
+                    meta.backdropURLString = b
+                }
+                meta.posterCandidates = tmdb.posterCandidates
+                meta.backdropCandidates = tmdb.backdropCandidates
+                meta.seasonPosters = tmdb.seasonPosters
+                meta.seasonBackdrops = tmdb.seasonBackdrops
                 meta.logoURLString = tmdb.logoURLString
                 if meta.logoURLString == nil {
                     meta.logoURLString = await resolveLogoURL(title: lookupTitle, year: item.year, isTV: item.mediaType == .episode, tmdbApiKey: "", forceRefresh: forceRefresh)
@@ -129,7 +152,7 @@ actor MetadataService {
             }
         }
 
-        // 3. TV Shows -> TVMaze (Poster + Widescreen Background + Episode Stills + Genres + Rating + Summary)
+        // 3. TV Shows -> TVMaze (Poster + Season Artwork + Widescreen Background + Episode Stills + Genres + Rating + Summary)
         if item.mediaType == .episode {
             if let tv = await fetchTVMaze(showTitle: lookupTitle, season: item.season, episode: item.episode) {
                 meta.title = tv.showName
@@ -138,10 +161,14 @@ actor MetadataService {
                 meta.genres = tv.genres
                 meta.ratingText = tv.rating
                 meta.episodeTitle = tv.episodeTitle
-                meta.posterURLString = tv.posterURL
-                meta.backdropURLString = tv.backdropURL
+                meta.posterURLString = tv.seasonPosterURL ?? tv.posterURL
+                meta.backdropURLString = tv.seasonBackdropURL ?? tv.backdropURL
                 meta.episodeStillURLString = tv.episodeStillURL
                 meta.logoURLString = tv.logoURL
+                meta.posterCandidates = tv.posterCandidates
+                meta.backdropCandidates = tv.backdropCandidates
+                meta.seasonPosters = tv.seasonPosters
+                meta.seasonBackdrops = tv.seasonBackdrops
                 if meta.posterURLString != nil && meta.backdropURLString != nil {
                     if meta.logoURLString == nil {
                         meta.logoURLString = await resolveLogoURL(title: tv.showName, year: tv.year, isTV: true, tmdbApiKey: trimmedKey, forceRefresh: forceRefresh)
@@ -161,9 +188,11 @@ actor MetadataService {
             if meta.ratingText == nil { meta.ratingText = jw.ratingText }
             if meta.posterURLString == nil { meta.posterURLString = jw.posterURLString }
             if meta.backdropURLString == nil { meta.backdropURLString = jw.backdropURLString }
+            meta.posterCandidates = deduplicatedURLs(meta.posterCandidates + jw.posterCandidates)
+            meta.backdropCandidates = deduplicatedURLs(meta.backdropCandidates + jw.backdropCandidates)
             if meta.posterURLString != nil && meta.backdropURLString != nil {
                 if meta.logoURLString == nil {
-                    meta.logoURLString = await resolveLogoURL(title: meta.title ?? lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode, tmdbApiKey: trimmedKey, forceRefresh: forceRefresh)
+                    meta.logoURLString = await resolveLogoURL(title: meta.title ?? lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode, tmdbApiKey: "", forceRefresh: forceRefresh)
                 }
                 clearMiss(enrichMissKey)
                 return meta
@@ -171,12 +200,13 @@ actor MetadataService {
         }
 
         // 5. IMDb Public Suggestion API (Poster + IMDb ID for transparent ClearLogo)
-        if meta.posterURLString == nil || meta.logoURLString == nil {
+        if meta.posterURLString == nil || meta.logoURLString == nil || meta.posterCandidates.count < 3 {
             if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: item.mediaType == .episode) {
                 meta.title = meta.title ?? imdb.title
                 meta.year = meta.year ?? imdb.year
                 if meta.posterURLString == nil { meta.posterURLString = imdb.posterURLString }
                 if meta.logoURLString == nil { meta.logoURLString = imdb.logoURLString }
+                meta.posterCandidates = deduplicatedURLs(meta.posterCandidates + imdb.posterCandidates)
             }
         }
 
@@ -185,6 +215,9 @@ actor MetadataService {
             if let wiki = await fetchWikipediaSummary(title: lookupTitle, year: meta.year ?? item.year, isTV: item.mediaType == .episode) {
                 if meta.overview == nil { meta.overview = wiki.overview }
                 if meta.posterURLString == nil { meta.posterURLString = wiki.posterURLString }
+                if let wp = wiki.posterURLString {
+                    meta.posterCandidates = deduplicatedURLs(meta.posterCandidates + [wp])
+                }
             }
         }
 
@@ -207,7 +240,7 @@ actor MetadataService {
             }
         }
         let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty, let tmdb = await fetchTMDB(title: title, year: year, isTV: isTV, apiKey: trimmedKey), let logo = tmdb.logoURLString {
+        if !trimmedKey.isEmpty, let tmdb = await fetchTMDB(title: title, year: year, isTV: isTV, season: nil, apiKey: trimmedKey), let logo = tmdb.logoURLString {
             logoCache[key] = logo
             clearMiss("logo_\(key)")
             return logo
@@ -227,7 +260,70 @@ actor MetadataService {
         return nil
     }
 
-    private func fetchTMDB(title: String, year: Int?, isTV: Bool, apiKey: String) async -> EnrichedMetadata? {
+    func fetchArtworkGallery(for item: MediaItem, season: Int?, tmdbApiKey: String) async -> ArtworkGalleryResult {
+        let lookupTitle = item.seriesTitle ?? item.title
+        let isTV = item.mediaType == .episode
+        var result = ArtworkGalleryResult()
+        var posters: [String] = []
+        var backdrops: [String] = []
+
+        if let p = item.posterURLString { posters.append(p) }
+        if let existingP = item.posterCandidates { posters.append(contentsOf: existingP) }
+        if let b = item.backdropURLString { backdrops.append(b) }
+        if let es = item.episodeStillURLString { backdrops.append(es) }
+        if let existingB = item.backdropCandidates { backdrops.append(contentsOf: existingB) }
+        if let spMap = item.seasonPosterURLStrings {
+            result.seasonPosters.merge(spMap) { current, _ in current }
+            if let s = season, let sp = spMap[s] { posters.append(sp) }
+        }
+        if let sbMap = item.seasonBackdropURLStrings {
+            result.seasonBackdrops.merge(sbMap) { current, _ in current }
+            if let s = season, let sb = sbMap[s] { backdrops.append(sb) }
+        }
+
+        let trimmedKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty, let tmdb = await fetchTMDB(title: lookupTitle, year: item.year, isTV: isTV, season: season, apiKey: trimmedKey) {
+            posters.append(contentsOf: tmdb.posterCandidates)
+            backdrops.append(contentsOf: tmdb.backdropCandidates)
+            result.seasonPosters.merge(tmdb.seasonPosters) { _, new in new }
+            result.seasonBackdrops.merge(tmdb.seasonBackdrops) { _, new in new }
+        }
+
+        if isTV, let tv = await fetchTVMaze(showTitle: lookupTitle, season: season, episode: item.episode) {
+            posters.append(contentsOf: tv.posterCandidates)
+            backdrops.append(contentsOf: tv.backdropCandidates)
+            result.seasonPosters.merge(tv.seasonPosters) { current, _ in current }
+            result.seasonBackdrops.merge(tv.seasonBackdrops) { current, _ in current }
+        }
+
+        if let jw = await fetchJustWatch(title: lookupTitle, year: item.year, isTV: isTV) {
+            posters.append(contentsOf: jw.posterCandidates)
+            backdrops.append(contentsOf: jw.backdropCandidates)
+        }
+
+        if let imdb = await fetchIMDbSuggestion(title: lookupTitle, year: item.year, preferTV: isTV) {
+            posters.append(contentsOf: imdb.posterCandidates)
+        }
+
+        result.posters = deduplicatedURLs(posters)
+        result.backdrops = deduplicatedURLs(backdrops)
+        return result
+    }
+
+    private func deduplicatedURLs(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in list {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, URL(string: trimmed) != nil else { continue }
+            if seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+
+    private func fetchTMDB(title: String, year: Int?, isTV: Bool, season: Int? = nil, apiKey: String) async -> EnrichedMetadata? {
         let kind = isTV ? "tv" : "movie"
         guard let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
         var urlStr = "https://api.themoviedb.org/3/search/\(kind)?api_key=\(apiKey)&query=\(encoded)"
@@ -244,22 +340,70 @@ actor MetadataService {
             if let vote = first["vote_average"] as? Double, vote > 0 {
                 res.ratingText = String(format: "%.1f", vote)
             }
+            var posters: [String] = []
+            var backdrops: [String] = []
             if let poster = first["poster_path"] as? String {
-                res.posterURLString = "https://image.tmdb.org/t/p/w500\(poster)"
+                let pURL = "https://image.tmdb.org/t/p/w780\(poster)"
+                res.posterURLString = pURL
+                posters.append(pURL)
             }
             if let backdrop = first["backdrop_path"] as? String {
-                res.backdropURLString = "https://image.tmdb.org/t/p/w1280\(backdrop)"
+                let bURL = "https://image.tmdb.org/t/p/w1280\(backdrop)"
+                res.backdropURLString = bURL
+                backdrops.append(bURL)
             }
-            if let tmdbId = first["id"] as? Int,
-               let imgURL = URL(string: "https://api.themoviedb.org/3/\(kind)/\(tmdbId)/images?api_key=\(apiKey)&include_image_language=en,null"),
-               let (imgData, _) = try? await URLSession.shared.data(from: imgURL),
-               let imgJson = try? JSONSerialization.jsonObject(with: imgData) as? [String: Any],
-               let logos = imgJson["logos"] as? [[String: Any]] {
-                let pngLogo = logos.first(where: { (($0["file_path"] as? String) ?? "").lowercased().hasSuffix(".png") }) ?? logos.first
-                if let filePath = pngLogo?["file_path"] as? String {
-                    res.logoURLString = "https://image.tmdb.org/t/p/w500\(filePath)"
+            if let tmdbId = first["id"] as? Int {
+                if let imgURL = URL(string: "https://api.themoviedb.org/3/\(kind)/\(tmdbId)/images?api_key=\(apiKey)&include_image_language=en,fa,null"),
+                   let (imgData, _) = try? await URLSession.shared.data(from: imgURL),
+                   let imgJson = try? JSONSerialization.jsonObject(with: imgData) as? [String: Any] {
+                    if let logos = imgJson["logos"] as? [[String: Any]] {
+                        let pngLogo = logos.first(where: { (($0["file_path"] as? String) ?? "").lowercased().hasSuffix(".png") }) ?? logos.first
+                        if let filePath = pngLogo?["file_path"] as? String {
+                            res.logoURLString = "https://image.tmdb.org/t/p/w500\(filePath)"
+                        }
+                    }
+                    if let tmdbPosters = imgJson["posters"] as? [[String: Any]] {
+                        for p in tmdbPosters.prefix(18) {
+                            if let fp = p["file_path"] as? String {
+                                posters.append("https://image.tmdb.org/t/p/w780\(fp)")
+                            }
+                        }
+                    }
+                    if let tmdbBackdrops = imgJson["backdrops"] as? [[String: Any]] {
+                        for b in tmdbBackdrops.prefix(18) {
+                            if let fp = b["file_path"] as? String {
+                                backdrops.append("https://image.tmdb.org/t/p/w1280\(fp)")
+                            }
+                        }
+                    }
+                }
+                if isTV, let s = season,
+                   let seasonURL = URL(string: "https://api.themoviedb.org/3/tv/\(tmdbId)/season/\(s)?api_key=\(apiKey)&append_to_response=images"),
+                   let (sData, _) = try? await URLSession.shared.data(from: seasonURL),
+                   let sJson = try? JSONSerialization.jsonObject(with: sData) as? [String: Any] {
+                    if let sPoster = sJson["poster_path"] as? String {
+                        let spURL = "https://image.tmdb.org/t/p/w780\(sPoster)"
+                        res.seasonPosters[s] = spURL
+                        posters.insert(spURL, at: 0)
+                    }
+                    if let sImages = (sJson["images"] as? [String: Any])?["posters"] as? [[String: Any]] {
+                        for p in sImages.prefix(8) {
+                            if let fp = p["file_path"] as? String {
+                                posters.append("https://image.tmdb.org/t/p/w780\(fp)")
+                            }
+                        }
+                    }
+                    if let sEps = sJson["episodes"] as? [[String: Any]] {
+                        let epStills = sEps.compactMap { $0["still_path"] as? String }.map { "https://image.tmdb.org/t/p/w1280\($0)" }
+                        if let firstStill = epStills.first {
+                            res.seasonBackdrops[s] = firstStill
+                        }
+                        backdrops.append(contentsOf: epStills.prefix(8))
+                    }
                 }
             }
+            res.posterCandidates = deduplicatedURLs(posters)
+            res.backdropCandidates = deduplicatedURLs(backdrops)
             return res
         } catch {
             return nil
@@ -284,6 +428,10 @@ actor MetadataService {
         let posterURL: String?
         let backdropURL: String?
         let logoURL: String?
+        let posterCandidates: [String]
+        let backdropCandidates: [String]
+        let seasonPosters: [Int: String]
+        let seasonBackdrops: [Int: String]
         let episodes: [TVMazeEpisodeInfo]
     }
 
@@ -294,8 +442,14 @@ actor MetadataService {
         let rating: String?
         let showSummary: String?
         let posterURL: String?
+        let seasonPosterURL: String?
         let backdropURL: String?
+        let seasonBackdropURL: String?
         let logoURL: String?
+        let posterCandidates: [String]
+        let backdropCandidates: [String]
+        let seasonPosters: [Int: String]
+        let seasonBackdrops: [Int: String]
         let episodeTitle: String?
         let episodeSummary: String?
         let episodeStillURL: String?
@@ -313,6 +467,8 @@ actor MetadataService {
         guard let show else { return nil }
 
         let matchedEp = show.episodes.first { $0.season == (season ?? -1) && $0.number == (episode ?? -1) }
+        let sPoster = season.flatMap { show.seasonPosters[$0] }
+        let sBackdrop = season.flatMap { show.seasonBackdrops[$0] }
         return TVMazeResolved(
             showName: show.showName,
             year: show.year,
@@ -320,8 +476,14 @@ actor MetadataService {
             rating: show.rating,
             showSummary: show.summary,
             posterURL: show.posterURL,
+            seasonPosterURL: sPoster,
             backdropURL: show.backdropURL,
+            seasonBackdropURL: sBackdrop,
             logoURL: show.logoURL,
+            posterCandidates: show.posterCandidates,
+            backdropCandidates: show.backdropCandidates,
+            seasonPosters: show.seasonPosters,
+            seasonBackdrops: show.seasonBackdrops,
             episodeTitle: matchedEp?.name,
             episodeSummary: matchedEp?.summary,
             episodeStillURL: matchedEp?.stillURL
@@ -330,7 +492,7 @@ actor MetadataService {
 
     private func loadTVMazeShow(title: String) async -> TVMazeShowResult? {
         guard let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(encoded)&embed[]=episodes&embed[]=images") else { return nil }
+              let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(encoded)&embed[]=episodes&embed[]=images&embed[]=seasons") else { return nil }
         do {
             var req = URLRequest(url: url)
             req.setValue("Dim/0.6", forHTTPHeaderField: "User-Agent")
@@ -350,15 +512,39 @@ actor MetadataService {
             let imageObj = json["image"] as? [String: Any]
             var posterURL = (imageObj?["original"] as? String) ?? (imageObj?["medium"] as? String)
             var backdropURL: String?
+            var posterCandidates: [String] = posterURL.map { [$0] } ?? []
+            var backdropCandidates: [String] = []
+            var seasonPosters: [Int: String] = [:]
+            var seasonBackdrops: [Int: String] = [:]
 
             let embedded = json["_embedded"] as? [String: Any]
+            if let seasonsArr = embedded?["seasons"] as? [[String: Any]] {
+                for sObj in seasonsArr {
+                    guard let num = sObj["number"] as? Int else { continue }
+                    let sImg = sObj["image"] as? [String: Any]
+                    if let sURL = (sImg?["original"] as? String) ?? (sImg?["medium"] as? String) {
+                        seasonPosters[num] = sURL
+                        posterCandidates.append(sURL)
+                    }
+                }
+            }
             if let images = embedded?["images"] as? [[String: Any]] {
                 for img in images {
                     let type = (img["type"] as? String) ?? ""
                     let resolutions = img["resolutions"] as? [String: Any]
                     let origURL = (resolutions?["original"] as? [String: Any])?["url"] as? String
-                    if type == "background", backdropURL == nil { backdropURL = origURL }
-                    if type == "poster", posterURL == nil { posterURL = origURL }
+                        ?? (resolutions?["medium"] as? [String: Any])?["url"] as? String
+                    guard let origURL else { continue }
+                    if type == "background" || type == "banner" {
+                        if backdropURL == nil && type == "background" { backdropURL = origURL }
+                        backdropCandidates.append(origURL)
+                    } else if type == "poster" {
+                        if posterURL == nil { posterURL = origURL }
+                        posterCandidates.append(origURL)
+                    }
+                }
+                if backdropURL == nil {
+                    backdropURL = backdropCandidates.first
                 }
             }
 
@@ -370,6 +556,14 @@ actor MetadataService {
                           let epName = ep["name"] as? String else { continue }
                     let epImg = ((ep["image"] as? [String: Any])?["original"] as? String)
                         ?? ((ep["image"] as? [String: Any])?["medium"] as? String)
+                    if let epImg {
+                        if seasonBackdrops[s] == nil {
+                            seasonBackdrops[s] = epImg
+                        }
+                        if backdropCandidates.count < 16 {
+                            backdropCandidates.append(epImg)
+                        }
+                    }
                     eps.append(TVMazeEpisodeInfo(
                         season: s,
                         number: n,
@@ -377,6 +571,13 @@ actor MetadataService {
                         summary: stripHTML(ep["summary"] as? String),
                         stillURL: epImg
                     ))
+                }
+            }
+            if let bd = backdropURL {
+                for (idx, sNum) in Array(seasonPosters.keys).sorted().enumerated() {
+                    if idx == 0 && seasonBackdrops[sNum] == nil {
+                        seasonBackdrops[sNum] = bd
+                    }
                 }
             }
 
@@ -389,6 +590,10 @@ actor MetadataService {
                 posterURL: posterURL,
                 backdropURL: backdropURL,
                 logoURL: logoURL,
+                posterCandidates: deduplicatedURLs(posterCandidates),
+                backdropCandidates: deduplicatedURLs(backdropCandidates),
+                seasonPosters: seasonPosters,
+                seasonBackdrops: seasonBackdrops,
                 episodes: eps
             )
         } catch {
@@ -468,14 +673,21 @@ actor MetadataService {
                 let p = posterTmpl
                     .replacingOccurrences(of: "{profile}", with: "s718")
                     .replacingOccurrences(of: "{format}", with: "jpg")
-                res.posterURLString = "https://images.justwatch.com\(p)"
+                let urlStr = "https://images.justwatch.com\(p)"
+                res.posterURLString = urlStr
+                res.posterCandidates.append(urlStr)
             }
-            if let bds = content["backdrops"] as? [[String: Any]],
-               let bdTmpl = bds.first?["backdropUrl"] as? String {
-                let b = bdTmpl
-                    .replacingOccurrences(of: "{profile}", with: "s1920")
-                    .replacingOccurrences(of: "{format}", with: "jpg")
-                res.backdropURLString = "https://images.justwatch.com\(b)"
+            if let bds = content["backdrops"] as? [[String: Any]] {
+                for (idx, bd) in bds.prefix(10).enumerated() {
+                    if let bdTmpl = bd["backdropUrl"] as? String {
+                        let b = bdTmpl
+                            .replacingOccurrences(of: "{profile}", with: "s1920")
+                            .replacingOccurrences(of: "{format}", with: "jpg")
+                        let urlStr = "https://images.justwatch.com\(b)"
+                        if idx == 0 { res.backdropURLString = urlStr }
+                        res.backdropCandidates.append(urlStr)
+                    }
+                }
             }
             return res
         } catch {
@@ -517,9 +729,14 @@ actor MetadataService {
             if let imdbId = match["id"] as? String, imdbId.hasPrefix("tt") {
                 res.logoURLString = "https://images.metahub.space/logo/medium/\(imdbId)/img"
             }
-            if let rawImg = (match["i"] as? [String: Any])?["imageUrl"] as? String {
-                res.posterURLString = rawImg.replacingOccurrences(of: "._V1_.jpg", with: "._V1_UX800_.jpg")
+            var collectedPosters: [String] = []
+            for item in (candidates.isEmpty ? results : candidates).prefix(6) {
+                if let rawImg = (item["i"] as? [String: Any])?["imageUrl"] as? String {
+                    collectedPosters.append(rawImg.replacingOccurrences(of: "._V1_.jpg", with: "._V1_UX800_.jpg"))
+                }
             }
+            res.posterURLString = collectedPosters.first
+            res.posterCandidates = deduplicatedURLs(collectedPosters)
             return res
         } catch {
             return nil

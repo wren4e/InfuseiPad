@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Combine
 import Foundation
 import UniformTypeIdentifiers
@@ -46,6 +47,7 @@ struct HomeView: View {
     @State private var currentSlideIndex: Int = 0
     @State private var scrollDownOffset: CGFloat = 0
     @State private var autoSlideTask: Task<Void, Never>?
+    @State private var isOnExternalMonitor: Bool = false
 
     var onSelectBrowseFilter: (BrowseFilter) -> Void
 
@@ -127,6 +129,15 @@ struct HomeView: View {
                     dynamicHeroBackground(screenSize: fullGeo.size, darknessOpacity: darknessOpacity)
                 }
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+            .background {
+                HomeWindowScreenDetector { onExternal in
+                    if isOnExternalMonitor != onExternal {
+                        isOnExternalMonitor = onExternal
+                    }
+                }
+                .frame(width: 1, height: 1)
                 .allowsHitTesting(false)
             }
         }
@@ -220,7 +231,10 @@ struct HomeView: View {
         let entries = sliderEntries
         let horizontalPad: CGFloat = 28
         let sliderWidth = max(300, screenSize.width - horizontalPad * 2)
-        let sliderHeight = min(460, max(320, screenSize.height * 0.52))
+        let baseSliderHeight = min(460, max(320, screenSize.height * 0.52))
+        let sliderHeight = isOnExternalMonitor
+            ? min(screenSize.height * 0.92, baseSliderHeight * 1.7)
+            : baseSliderHeight
 
         return TabView(selection: $currentSlideIndex) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -527,5 +541,43 @@ private struct HomeBlurredBackdrop: View {
         }
         .frame(width: screenSize.width, height: screenSize.height)
         .drawingGroup()
+    }
+}
+
+private struct HomeWindowScreenDetector: UIViewRepresentable {
+    var onUpdate: (Bool) -> Void
+
+    func makeUIView(context: Context) -> DetectorView {
+        let view = DetectorView()
+        view.onUpdate = onUpdate
+        return view
+    }
+
+    func updateUIView(_ uiView: DetectorView, context: Context) {
+        uiView.onUpdate = onUpdate
+        uiView.evaluateScreen()
+    }
+
+    final class DetectorView: UIView {
+        var onUpdate: ((Bool) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            evaluateScreen()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            evaluateScreen()
+        }
+
+        func evaluateScreen() {
+            guard let windowScreen = window?.windowScene?.screen,
+                  let builtIn = UIScreen.screens.first else { return }
+            let external = (UIScreen.screens.count > 1 && windowScreen !== builtIn)
+            DispatchQueue.main.async { [weak self] in
+                self?.onUpdate?(external)
+            }
+        }
     }
 }

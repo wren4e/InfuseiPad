@@ -74,6 +74,12 @@ struct MediaItem: Identifiable, Codable, Equatable {
     var backdropURLString: String?
     var episodeStillURLString: String?
     var logoURLString: String?
+    var seasonPosterURLStrings: [Int: String]? = nil
+    var seasonBackdropURLStrings: [Int: String]? = nil
+    var posterCandidates: [String]? = nil
+    var backdropCandidates: [String]? = nil
+    var hasCustomPoster: Bool = false
+    var hasCustomBackdrop: Bool = false
     var localFileURLString: String?
     var streamURLString: String?
     var streamHeaders: [String: String]?
@@ -81,6 +87,134 @@ struct MediaItem: Identifiable, Codable, Equatable {
     var dateAdded: Date = Date()
     var lastPlayed: Date?
     var isDemo: Bool = false
+
+    init(
+        id: String,
+        sourceId: UUID? = nil,
+        title: String,
+        originalFilename: String,
+        mediaType: MediaType = .movie,
+        seriesTitle: String? = nil,
+        season: Int? = nil,
+        episode: Int? = nil,
+        episodeTitle: String? = nil,
+        year: Int? = nil,
+        overview: String? = nil,
+        genres: [String] = [],
+        duration: Double = 0,
+        watchedSeconds: Double = 0,
+        isWatched: Bool = false,
+        isFavorite: Bool = false,
+        isBookmarked: Bool = false,
+        resolutionBadge: String? = nil,
+        codecBadge: String? = nil,
+        contentRating: String? = nil,
+        ratingText: String? = nil,
+        posterPath: String? = nil,
+        backdropPath: String? = nil,
+        posterURLString: String? = nil,
+        backdropURLString: String? = nil,
+        episodeStillURLString: String? = nil,
+        logoURLString: String? = nil,
+        seasonPosterURLStrings: [Int: String]? = nil,
+        seasonBackdropURLStrings: [Int: String]? = nil,
+        posterCandidates: [String]? = nil,
+        backdropCandidates: [String]? = nil,
+        hasCustomPoster: Bool = false,
+        hasCustomBackdrop: Bool = false,
+        localFileURLString: String? = nil,
+        streamURLString: String? = nil,
+        streamHeaders: [String: String]? = nil,
+        fileSizeBytes: Int64 = 0,
+        dateAdded: Date = Date(),
+        lastPlayed: Date? = nil,
+        isDemo: Bool = false
+    ) {
+        self.id = id
+        self.sourceId = sourceId
+        self.title = title
+        self.originalFilename = originalFilename
+        self.mediaType = mediaType
+        self.seriesTitle = seriesTitle
+        self.season = season
+        self.episode = episode
+        self.episodeTitle = episodeTitle
+        self.year = year
+        self.overview = overview
+        self.genres = genres
+        self.duration = duration
+        self.watchedSeconds = watchedSeconds
+        self.isWatched = isWatched
+        self.isFavorite = isFavorite
+        self.isBookmarked = isBookmarked
+        self.resolutionBadge = resolutionBadge
+        self.codecBadge = codecBadge
+        self.contentRating = contentRating
+        self.ratingText = ratingText
+        self.posterPath = posterPath
+        self.backdropPath = backdropPath
+        self.posterURLString = posterURLString
+        self.backdropURLString = backdropURLString
+        self.episodeStillURLString = episodeStillURLString
+        self.logoURLString = logoURLString
+        self.seasonPosterURLStrings = seasonPosterURLStrings
+        self.seasonBackdropURLStrings = seasonBackdropURLStrings
+        self.posterCandidates = posterCandidates
+        self.backdropCandidates = backdropCandidates
+        self.hasCustomPoster = hasCustomPoster
+        self.hasCustomBackdrop = hasCustomBackdrop
+        self.localFileURLString = localFileURLString
+        self.streamURLString = streamURLString
+        self.streamHeaders = streamHeaders
+        self.fileSizeBytes = fileSizeBytes
+        self.dateAdded = dateAdded
+        self.lastPlayed = lastPlayed
+        self.isDemo = isDemo
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        sourceId = try c.decodeIfPresent(UUID.self, forKey: .sourceId)
+        title = try c.decode(String.self, forKey: .title)
+        originalFilename = try c.decode(String.self, forKey: .originalFilename)
+        mediaType = try c.decodeIfPresent(MediaType.self, forKey: .mediaType) ?? .movie
+        seriesTitle = try c.decodeIfPresent(String.self, forKey: .seriesTitle)
+        season = try c.decodeIfPresent(Int.self, forKey: .season)
+        episode = try c.decodeIfPresent(Int.self, forKey: .episode)
+        episodeTitle = try c.decodeIfPresent(String.self, forKey: .episodeTitle)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
+        watchedSeconds = try c.decodeIfPresent(Double.self, forKey: .watchedSeconds) ?? 0
+        isWatched = try c.decodeIfPresent(Bool.self, forKey: .isWatched) ?? false
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        isBookmarked = try c.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
+        resolutionBadge = try c.decodeIfPresent(String.self, forKey: .resolutionBadge)
+        codecBadge = try c.decodeIfPresent(String.self, forKey: .codecBadge)
+        contentRating = try c.decodeIfPresent(String.self, forKey: .contentRating)
+        ratingText = try c.decodeIfPresent(String.self, forKey: .ratingText)
+        posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
+        backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
+        posterURLString = try c.decodeIfPresent(String.self, forKey: .posterURLString)
+        backdropURLString = try c.decodeIfPresent(String.self, forKey: .backdropURLString)
+        episodeStillURLString = try c.decodeIfPresent(String.self, forKey: .episodeStillURLString)
+        logoURLString = try c.decodeIfPresent(String.self, forKey: .logoURLString)
+        seasonPosterURLStrings = try c.decodeIfPresent([Int: String].self, forKey: .seasonPosterURLStrings)
+        seasonBackdropURLStrings = try c.decodeIfPresent([Int: String].self, forKey: .seasonBackdropURLStrings)
+        posterCandidates = try c.decodeIfPresent([String].self, forKey: .posterCandidates)
+        backdropCandidates = try c.decodeIfPresent([String].self, forKey: .backdropCandidates)
+        hasCustomPoster = try c.decodeIfPresent(Bool.self, forKey: .hasCustomPoster) ?? false
+        hasCustomBackdrop = try c.decodeIfPresent(Bool.self, forKey: .hasCustomBackdrop) ?? false
+        localFileURLString = try c.decodeIfPresent(String.self, forKey: .localFileURLString)
+        streamURLString = try c.decodeIfPresent(String.self, forKey: .streamURLString)
+        streamHeaders = try c.decodeIfPresent([String: String].self, forKey: .streamHeaders)
+        fileSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .fileSizeBytes) ?? 0
+        dateAdded = try c.decodeIfPresent(Date.self, forKey: .dateAdded) ?? Date()
+        lastPlayed = try c.decodeIfPresent(Date.self, forKey: .lastPlayed)
+        isDemo = try c.decodeIfPresent(Bool.self, forKey: .isDemo) ?? false
+    }
 
     var progress: Double {
         guard duration > 10, watchedSeconds > 0 else { return 0 }
@@ -333,20 +467,25 @@ enum SubtitleWeight: String, CaseIterable, Codable, Identifiable {
         "Rubik-\(rawValue)"
     }
 
+    func bundledPostScriptName(for family: String) -> String? {
+        guard family == "Vazirmatn" || family == "Rubik" else { return nil }
+        return "\(family)-\(rawValue)"
+    }
+
     func mpvFontName(for baseFont: String) -> String {
-        guard baseFont == "Rubik" else { return baseFont }
+        guard baseFont == "Vazirmatn" || baseFont == "Rubik" else { return baseFont }
         switch self {
-        case .light: return "Rubik Light"
-        case .regular, .bold: return "Rubik"
-        case .medium: return "Rubik Medium"
-        case .semiBold: return "Rubik SemiBold"
-        case .extraBold: return "Rubik ExtraBold"
-        case .black: return "Rubik Black"
+        case .light: return "\(baseFont) Light"
+        case .regular, .bold: return baseFont
+        case .medium: return "\(baseFont) Medium"
+        case .semiBold: return "\(baseFont) SemiBold"
+        case .extraBold: return "\(baseFont) ExtraBold"
+        case .black: return "\(baseFont) Black"
         }
     }
 
     func mpvSubBold(for baseFont: String) -> Bool {
-        if baseFont == "Rubik" {
+        if baseFont == "Vazirmatn" || baseFont == "Rubik" {
             return self == .bold
         }
         return numericValue >= 600
@@ -361,7 +500,7 @@ struct AppSettings: Codable, Equatable {
     var keyboardSeekSeconds: Int = 5
     var autoHideControlsSeconds: Double = 4.0
     var subtitleScale: Double = 1.0
-    var subtitleFont: String = "Geeza Pro"
+    var subtitleFont: String = "Vazirmatn"
     var subtitleWeight: String = SubtitleWeight.regular.rawValue
     var subtitleColorHex: String = "#FFFFFF"
     var subtitleShadowOffset: Double = 1.5

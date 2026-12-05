@@ -35,6 +35,10 @@ struct PlayerView: View {
     @State private var currentVolume: Double = 100
     @State private var startBrightness: Double = 0.6
     @State private var hideWorkItem: DispatchWorkItem?
+    @State private var externalDimWorkItem: DispatchWorkItem?
+    @State private var isExternalDimmed = false
+    @State private var savedPreDimBrightness: CGFloat?
+    @State private var iPadHostScreen: UIScreen?
     @State private var lastSavedAt: Date = .distantPast
 
     enum DragKind { case none, horizontalSeek, brightness, volume }
@@ -68,152 +72,174 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black.ignoresSafeArea()
+        ZStack {
+            // Fixed full-screen layer insulated from status-bar / safe-area changes so toggling HUD never shifts or resizes external artwork
+            GeometryReader { fullGeo in
+                ZStack {
+                    Color.black
 
-                if let url = currentItem.playbackURL {
-                    MPVMetalPlayerView(coordinator: configureCoordinator(url: url))
-                        .ignoresSafeArea()
-                        .opacity(externalDisplay.isExternalOutputActive ? 0.0 : 1.0)
-                        .allowsHitTesting(!externalDisplay.isExternalOutputActive)
-                } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.largeTitle)
-                            .foregroundStyle(InfuseTheme.orange)
-                        Text("Unable to open media URL")
-                            .foregroundStyle(.white)
-                        Button("Close", action: exitPlayer)
-                            .foregroundStyle(InfuseTheme.orange)
-                    }
-                }
+                    if externalDisplay.isExternalOutputActive {
+                        ZStack {
+                            ArtworkImageView(item: externalArtworkItem, isBackdrop: true)
+                                .frame(width: fullGeo.size.width, height: fullGeo.size.height)
+                                .clipped()
 
-                // Movie / series backdrop darkened 50% on iPad screen while playing on external display
-                if externalDisplay.isExternalOutputActive {
-                    ZStack {
-                        ArtworkImageView(item: externalArtworkItem, isBackdrop: true)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                            .ignoresSafeArea()
-
-                        Color.black.opacity(0.50)
-                            .ignoresSafeArea()
-                    }
-                    .allowsHitTesting(false)
-                }
-
-                // Hardware Keyboard Shortcut Host (Bluetooth, Smart Connector, USB)
-                PlayerKeyboardHost(shouldHoldFocus: !showSubImporter) { action in
-                    handleKeyAction(action)
-                }
-                .frame(width: 1, height: 1)
-                .allowsHitTesting(false)
-
-                // Gesture capture layer
-                Color.clear
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { location in
-                        let step = Double(store.settings.seekIntervalSeconds)
-                        if location.x < geo.size.width * 0.45 {
-                            coordinator.seekRelative(-step)
-                            flashOverlay(icon: "gobackward.\(Int(step))", text: "-\(Int(step))s")
-                        } else if location.x > geo.size.width * 0.55 {
-                            coordinator.seekRelative(step)
-                            flashOverlay(icon: "goforward.\(Int(step))", text: "+\(Int(step))s")
+                            Color.black.opacity(0.50)
                         }
+                        .opacity(isExternalDimmed ? 0.0 : 1.0)
                     }
-                    .onTapGesture(count: 1) {
-                        if activePopover != nil {
-                            activePopover = nil
-                        } else {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showControls.toggle()
-                            }
-                            if showControls { scheduleAutoHide() }
-                        }
-                    }
-                    .gesture(playerDragGesture(size: geo.size))
-
-                if coordinator.isBuffering {
-                    ProgressView()
-                        .tint(.white)
-                        .scaleEffect(1.4)
                 }
+                .frame(width: fullGeo.size.width, height: fullGeo.size.height)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
-                // Visible playback diagnostics (never fail silently again)
-                if coordinator.hasError {
-                    VStack(spacing: 14) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(InfuseTheme.orange)
-                        Text("Playback problem")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(.white)
-                        Text(coordinator.statusText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.white.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 420)
-                        HStack(spacing: 12) {
-                            Button("Retry") {
-                                if let url = currentItem.playbackURL {
-                                    coordinator.play(url, startTime: currentItem.watchedSeconds)
-                                }
-                            }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 9)
-                            .background(InfuseTheme.orange, in: Capsule())
+            PlayerHostScreenObserver { screen in
+                if iPadHostScreen !== screen {
+                    iPadHostScreen = screen
+                }
+            }
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
 
+            GeometryReader { geo in
+                ZStack {
+                    if let url = currentItem.playbackURL {
+                        MPVMetalPlayerView(coordinator: configureCoordinator(url: url))
+                            .ignoresSafeArea()
+                            .opacity(externalDisplay.isExternalOutputActive ? 0.0 : 1.0)
+                            .allowsHitTesting(!externalDisplay.isExternalOutputActive)
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.largeTitle)
+                                .foregroundStyle(InfuseTheme.orange)
+                            Text("Unable to open media URL")
+                                .foregroundStyle(.white)
                             Button("Close", action: exitPlayer)
+                                .foregroundStyle(InfuseTheme.orange)
+                        }
+                    }
+
+                    // Hardware Keyboard Shortcut Host (Bluetooth, Smart Connector, USB)
+                    PlayerKeyboardHost(shouldHoldFocus: !showSubImporter) { action in
+                        handleKeyAction(action)
+                    }
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+
+                    // Gesture capture layer
+                    Color.clear
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { location in
+                            recordExternalInteraction()
+                            let step = Double(store.settings.seekIntervalSeconds)
+                            if location.x < geo.size.width * 0.45 {
+                                coordinator.seekRelative(-step)
+                                flashOverlay(icon: "gobackward.\(Int(step))", text: "-\(Int(step))s")
+                            } else if location.x > geo.size.width * 0.55 {
+                                coordinator.seekRelative(step)
+                                flashOverlay(icon: "goforward.\(Int(step))", text: "+\(Int(step))s")
+                            }
+                        }
+                        .onTapGesture(count: 1) {
+                            let wasDimmed = isExternalDimmed
+                            recordExternalInteraction()
+                            if wasDimmed {
+                                showControls = true
+                                return
+                            }
+                            if activePopover != nil {
+                                activePopover = nil
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    showControls.toggle()
+                                }
+                                if showControls { scheduleAutoHide() }
+                            }
+                        }
+                        .gesture(playerDragGesture(size: geo.size))
+
+                    if coordinator.isBuffering {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(1.4)
+                    }
+
+                    // Visible playback diagnostics (never fail silently again)
+                    if coordinator.hasError {
+                        VStack(spacing: 14) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 30))
+                                .foregroundStyle(InfuseTheme.orange)
+                            Text("Playback problem")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(.white)
+                            Text(coordinator.statusText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white.opacity(0.8))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 420)
+                            HStack(spacing: 12) {
+                                Button("Retry") {
+                                    if let url = currentItem.playbackURL {
+                                        coordinator.play(url, startTime: currentItem.watchedSeconds)
+                                    }
+                                }
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 9)
-                                .infuseGlass(in: Capsule())
+                                .background(InfuseTheme.orange, in: Capsule())
+
+                                Button("Close", action: exitPlayer)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 9)
+                                    .infuseGlass(in: Capsule())
+                            }
                         }
+                        .padding(24)
+                        .infuseGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    } else if !coordinator.hasStartedPlayback && !coordinator.isPaused {
+                        VStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text(coordinator.statusText)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.75))
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .infuseGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .offset(y: -60)
                     }
-                    .padding(24)
-                    .infuseGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                } else if !coordinator.hasStartedPlayback && !coordinator.isPaused {
-                    VStack(spacing: 10) {
-                        ProgressView().tint(.white)
-                        Text(coordinator.statusText)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.75))
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .infuseGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .offset(y: -60)
-                }
 
-                // Liquid Glass Transient Gesture / Keyboard Feedback Pill
-                if let text = gestureOverlayText, let icon = gestureOverlayIcon {
-                    HStack(spacing: 10) {
-                        Image(systemName: icon)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(InfuseTheme.orange)
-                        Text(text)
-                            .font(.system(size: 16, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
+                    // Liquid Glass Transient Gesture / Keyboard Feedback Pill
+                    if let text = gestureOverlayText, let icon = gestureOverlayIcon {
+                        HStack(spacing: 10) {
+                            Image(systemName: icon)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(InfuseTheme.orange)
+                            Text(text)
+                                .font(.system(size: 16, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .infuseGlass(in: Capsule())
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .infuseGlass(in: Capsule())
-                }
 
-                // Liquid Glass Controls HUD
-                if showControls {
-                    controlsOverlay(width: geo.size.width)
-                        .transition(.opacity)
+                    // Liquid Glass Controls HUD
+                    if showControls {
+                        controlsOverlay(width: geo.size.width)
+                            .transition(.opacity)
+                    }
                 }
             }
         }
-        .statusBarHidden(!showControls)
+        .statusBarHidden(externalDisplay.isExternalOutputActive ? true : !showControls)
         .infuseBackSwipe(isEnabled: true, edgeThreshold: 36) {
             exitPlayer()
         }
@@ -222,6 +248,7 @@ struct PlayerView: View {
             coordinator.clock.isHUDVisible = showControls
             coordinator.syncClockNow()
             scheduleAutoHide()
+            scheduleExternalDimIfNeeded()
             updateIdleTimer()
         }
         .onChange(of: showControls) { _, visible in
@@ -232,6 +259,12 @@ struct PlayerView: View {
         }
         .onChange(of: coordinator.isPaused) { _, paused in
             updateIdleTimer()
+            if paused {
+                restoreFromExternalDim()
+                externalDimWorkItem?.cancel()
+            } else {
+                scheduleExternalDimIfNeeded()
+            }
             if paused && coordinator.currentTime > 2 {
                 lastSavedAt = Date()
                 store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
@@ -247,15 +280,21 @@ struct PlayerView: View {
             if isExt {
                 showControls = true
                 hideWorkItem?.cancel()
+                scheduleExternalDimIfNeeded()
             } else {
+                externalDimWorkItem?.cancel()
+                restoreFromExternalDim()
                 scheduleAutoHide()
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 updateIdleTimer()
+                scheduleExternalDimIfNeeded()
             } else {
                 UIApplication.shared.isIdleTimerDisabled = false
+                externalDimWorkItem?.cancel()
+                restoreFromExternalDim()
             }
         }
         .onChange(of: store.settings) { _, updated in
@@ -264,6 +303,8 @@ struct PlayerView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             hideWorkItem?.cancel()
+            externalDimWorkItem?.cancel()
+            restoreFromExternalDim()
             if coordinator.currentTime > 2 {
                 store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
             }
@@ -353,6 +394,7 @@ struct PlayerView: View {
 
     // MARK: - Hardware Keyboard Actions
     private func handleKeyAction(_ action: PlayerKeyAction) {
+        recordExternalInteraction()
         switch action {
         case .seekBackward:
             let step = Double(max(1, store.settings.keyboardSeekSeconds))
@@ -516,16 +558,23 @@ struct PlayerView: View {
                 Spacer()
 
                 HStack(spacing: 12) {
+                    if externalDisplay.isExternalOutputActive {
+                        ExternalBatteryStatusPill()
+                    }
                     hudCircleIcon("captions.bubble.fill", active: activePopover == .subtitles) {
+                        recordExternalInteraction()
                         togglePopover(.subtitles)
                     }
                     hudCircleIcon("waveform", active: activePopover == .audio) {
+                        recordExternalInteraction()
                         togglePopover(.audio)
                     }
                     hudCircleIcon("info.circle", active: activePopover == .info) {
+                        recordExternalInteraction()
                         togglePopover(.info)
                     }
                     hudCircleIcon("list.bullet", active: activePopover == .episodes) {
+                        recordExternalInteraction()
                         selectedEpisodeSeason = currentItem.season
                         togglePopover(.episodes)
                     }
@@ -539,9 +588,11 @@ struct PlayerView: View {
                 fallbackDuration: currentItem.duration,
                 totalWidth: max(180, hudWidth - 40),
                 onScrubChanged: {
+                    recordExternalInteraction()
                     hideWorkItem?.cancel()
                 },
                 onSeek: { target in
+                    recordExternalInteraction()
                     coordinator.seek(to: target)
                     scheduleAutoHide()
                 }
@@ -550,6 +601,7 @@ struct PlayerView: View {
             HStack(spacing: 34) {
                 Spacer()
                 Button {
+                    recordExternalInteraction()
                     let step = Double(store.settings.seekIntervalSeconds)
                     coordinator.seekRelative(-step)
                     scheduleAutoHide()
@@ -560,6 +612,7 @@ struct PlayerView: View {
                 }
 
                 Button {
+                    recordExternalInteraction()
                     coordinator.togglePause()
                     scheduleAutoHide()
                 } label: {
@@ -570,6 +623,7 @@ struct PlayerView: View {
                 }
 
                 Button {
+                    recordExternalInteraction()
                     let step = Double(store.settings.seekIntervalSeconds)
                     coordinator.seekRelative(step)
                     scheduleAutoHide()
@@ -926,6 +980,7 @@ struct PlayerView: View {
                     return
                 }
                 if dragKind == .none {
+                    recordExternalInteraction()
                     let dx = abs(value.translation.width)
                     let dy = abs(value.translation.height)
                     if dx > dy {
@@ -1030,6 +1085,9 @@ struct PlayerView: View {
 
     private func exitPlayer() {
         UIApplication.shared.isIdleTimerDisabled = false
+        hideWorkItem?.cancel()
+        externalDimWorkItem?.cancel()
+        restoreFromExternalDim()
         if coordinator.currentTime > 2 {
             store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
         }
@@ -1037,10 +1095,163 @@ struct PlayerView: View {
         onBack()
     }
 
+    private func recordExternalInteraction() {
+        restoreFromExternalDim()
+        scheduleExternalDimIfNeeded()
+    }
+
+    private func scheduleExternalDimIfNeeded() {
+        externalDimWorkItem?.cancel()
+        guard externalDisplay.isExternalOutputActive,
+              !coordinator.isPaused,
+              !coordinator.hasError,
+              scenePhase == .active else {
+            return
+        }
+        let work = DispatchWorkItem {
+            guard externalDisplay.isExternalOutputActive,
+                  !coordinator.isPaused,
+                  scenePhase == .active else { return }
+            if let screen = currentScreen() {
+                if savedPreDimBrightness == nil {
+                    savedPreDimBrightness = screen.brightness
+                }
+                screen.brightness = 0.0
+            }
+            withAnimation(.easeInOut(duration: 0.9)) {
+                isExternalDimmed = true
+                showControls = true
+            }
+        }
+        externalDimWorkItem = work
+        // Wait 3 minutes (180 seconds) of inactivity on external playback before dimming screen & fading background to black
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180.0, execute: work)
+    }
+
+    private func restoreFromExternalDim() {
+        if let saved = savedPreDimBrightness, let screen = currentScreen() {
+            screen.brightness = saved
+        }
+        savedPreDimBrightness = nil
+        if isExternalDimmed {
+            withAnimation(.easeInOut(duration: 0.3)) {
+                isExternalDimmed = false
+            }
+        }
+    }
+
     private func currentScreen() -> UIScreen? {
-        UIApplication.shared.connectedScenes
+        if let iPadHostScreen {
+            return iPadHostScreen
+        }
+        return UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .first?.screen
+            .first(where: { $0.session.role == .windowApplication })?.screen
+            ?? UIScreen.screens.first
+    }
+}
+
+private struct PlayerHostScreenObserver: UIViewRepresentable {
+    var onResolve: (UIScreen) -> Void
+
+    func makeUIView(context: Context) -> ScreenObserverView {
+        let view = ScreenObserverView()
+        view.onResolve = onResolve
+        return view
+    }
+
+    func updateUIView(_ uiView: ScreenObserverView, context: Context) {
+        uiView.onResolve = onResolve
+        if let screen = uiView.window?.windowScene?.screen {
+            DispatchQueue.main.async { onResolve(screen) }
+        }
+    }
+
+    final class ScreenObserverView: UIView {
+        var onResolve: ((UIScreen) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let screen = window?.windowScene?.screen {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onResolve?(screen)
+                }
+            }
+        }
+    }
+}
+
+private final class BatteryStatusMonitor: ObservableObject {
+    @Published var level: Float = -1
+    @Published var state: UIDevice.BatteryState = .unknown
+
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true
+        level = device.batteryLevel
+        state = device.batteryState
+
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIDevice.batteryLevelDidChangeNotification, object: device, queue: .main) { [weak self, weak device] _ in
+            guard let self, let device else { return }
+            self.level = device.batteryLevel
+        })
+        observers.append(nc.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: device, queue: .main) { [weak self, weak device] _ in
+            guard let self, let device else { return }
+            self.state = device.batteryState
+            self.level = device.batteryLevel
+        })
+    }
+
+    deinit {
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        UIDevice.current.isBatteryMonitoringEnabled = false
+    }
+}
+
+private struct ExternalBatteryStatusPill: View {
+    @StateObject private var monitor = BatteryStatusMonitor()
+
+    private var percentageText: String {
+        guard monitor.level >= 0 else { return "--%" }
+        return "\(Int((monitor.level * 100).rounded()))%"
+    }
+
+    private var symbolName: String {
+        if monitor.state == .charging || monitor.state == .full {
+            return "battery.100percent.bolt"
+        }
+        let lvl = monitor.level
+        if lvl < 0 { return "battery.50percent" }
+        if lvl >= 0.875 { return "battery.100percent" }
+        if lvl >= 0.625 { return "battery.75percent" }
+        if lvl >= 0.375 { return "battery.50percent" }
+        if lvl >= 0.15 { return "battery.25percent" }
+        return "battery.0percent"
+    }
+
+    private var tintColor: Color {
+        if monitor.state == .charging || monitor.state == .full { return .green }
+        if monitor.level >= 0 && monitor.level < 0.20 { return .red }
+        return .white
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbolName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tintColor)
+            Text(percentageText)
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .infuseGlass(in: Capsule())
     }
 }
 
