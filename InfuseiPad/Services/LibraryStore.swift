@@ -17,7 +17,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var prioritizedSliderEntries: [LibraryEntry] = []
 
     private let settingsKey = "infuseipad_settings_v2"
-    private let migratedVazirmatnKey = "didMigrateVazirmatnDefault_091"
+    private let restoredRubikKey = "didRestoreGoogleRubikPersian_092"
     private let ioQueue = DispatchQueue(label: "dim.librarystore.io", qos: .utility)
     private var activeScopedURLs: [URL] = []
     private var widgetSyncTask: Task<Void, Never>?
@@ -92,10 +92,10 @@ final class LibraryStore: ObservableObject {
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = decoded
         }
-        if !UserDefaults.standard.bool(forKey: migratedVazirmatnKey) {
-            UserDefaults.standard.set(true, forKey: migratedVazirmatnKey)
-            if settings.subtitleFont == "Geeza Pro" || settings.subtitleFont == "Rubik" {
-                settings.subtitleFont = "Vazirmatn"
+        if !UserDefaults.standard.bool(forKey: restoredRubikKey) {
+            UserDefaults.standard.set(true, forKey: restoredRubikKey)
+            if settings.subtitleFont == "Geeza Pro" || settings.subtitleFont == "Vazirmatn" {
+                settings.subtitleFont = "Rubik"
                 if let encoded = try? JSONEncoder().encode(settings) {
                     UserDefaults.standard.set(encoded, forKey: settingsKey)
                 }

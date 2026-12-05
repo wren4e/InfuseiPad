@@ -25,7 +25,6 @@ struct SettingsView: View {
     }
 
     private let subtitleFonts = [
-        "Vazirmatn",
         "Rubik",
         "Geeza Pro",
         "SF Pro",
@@ -559,7 +558,7 @@ struct SettingsView: View {
 
             Button {
                 store.settings.subtitleScale = 1.0
-                store.settings.subtitleFont = "Vazirmatn"
+                store.settings.subtitleFont = "Rubik"
                 store.settings.subtitleWeight = SubtitleWeight.regular.rawValue
                 store.settings.subtitleColorHex = "#FFFFFF"
                 store.settings.subtitleShadowOffset = 1.5
@@ -741,11 +740,7 @@ struct SettingsView: View {
     }
 
     private func fontDisplayLabel(_ font: String) -> String {
-        switch font {
-        case "Vazirmatn": return "Vazirmatn (Persian Pro)"
-        case "Rubik": return "Rubik"
-        default: return font
-        }
+        font == "Rubik" ? "Rubik (Google Persian)" : font
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {

@@ -468,24 +468,24 @@ enum SubtitleWeight: String, CaseIterable, Codable, Identifiable {
     }
 
     func bundledPostScriptName(for family: String) -> String? {
-        guard family == "Vazirmatn" || family == "Rubik" else { return nil }
-        return "\(family)-\(rawValue)"
+        guard family == "Rubik" else { return nil }
+        return rubikPostScriptName
     }
 
     func mpvFontName(for baseFont: String) -> String {
-        guard baseFont == "Vazirmatn" || baseFont == "Rubik" else { return baseFont }
+        guard baseFont == "Rubik" else { return baseFont }
         switch self {
-        case .light: return "\(baseFont) Light"
-        case .regular, .bold: return baseFont
-        case .medium: return "\(baseFont) Medium"
-        case .semiBold: return "\(baseFont) SemiBold"
-        case .extraBold: return "\(baseFont) ExtraBold"
-        case .black: return "\(baseFont) Black"
+        case .light: return "Rubik Light"
+        case .regular, .bold: return "Rubik"
+        case .medium: return "Rubik Medium"
+        case .semiBold: return "Rubik SemiBold"
+        case .extraBold: return "Rubik ExtraBold"
+        case .black: return "Rubik Black"
         }
     }
 
     func mpvSubBold(for baseFont: String) -> Bool {
-        if baseFont == "Vazirmatn" || baseFont == "Rubik" {
+        if baseFont == "Rubik" {
             return self == .bold
         }
         return numericValue >= 600
@@ -500,7 +500,7 @@ struct AppSettings: Codable, Equatable {
     var keyboardSeekSeconds: Int = 5
     var autoHideControlsSeconds: Double = 4.0
     var subtitleScale: Double = 1.0
-    var subtitleFont: String = "Vazirmatn"
+    var subtitleFont: String = "Rubik"
     var subtitleWeight: String = SubtitleWeight.regular.rawValue
     var subtitleColorHex: String = "#FFFFFF"
     var subtitleShadowOffset: Double = 1.5
