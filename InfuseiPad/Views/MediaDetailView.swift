@@ -647,7 +647,11 @@ private struct ArtworkCandidateThumbnail: View {
         .clipped()
         .task(id: urlString) {
             guard let url = URL(string: urlString) else { return }
-            image = ArtworkCache.shared.memoryImage(for: url) ?? await ArtworkCache.shared.image(for: url)
+            if let cached = ArtworkCache.shared.memoryImage(for: url) {
+                image = cached
+            } else {
+                image = await ArtworkCache.shared.image(for: url)
+            }
         }
     }
 }
