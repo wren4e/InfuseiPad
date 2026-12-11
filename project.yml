@@ -19,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_IDENTITY: ""
-    MARKETING_VERSION: "0.9.2"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "0.9.3"
+    CURRENT_PROJECT_VERSION: "15"
 
 targets:
   InfuseiPad:
@@ -55,6 +55,8 @@ targets:
         NSLocalNetworkUsageDescription: "To discover and stream media from WebDAV, Jellyfin, and local network shares."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        UIBackgroundModes:
+          - audio
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleURLTypes:

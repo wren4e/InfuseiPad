@@ -23,6 +23,7 @@ struct PlayerKeyboardHost: UIViewControllerRepresentable {
 final class PlayerKeyboardHostViewController: UIViewController {
     var shouldHoldFocus: Bool = true
     var onKeyAction: ((PlayerKeyAction) -> Void)?
+    private var observers: [NSObjectProtocol] = []
 
     override var canBecomeFirstResponder: Bool { true }
     override var prefersPointerLocked: Bool { false }
@@ -39,6 +40,26 @@ final class PlayerKeyboardHostViewController: UIViewController {
             let cmd = UIKeyCommand(title: spec.title, action: spec.action, input: spec.input, modifierFlags: [])
             cmd.wantsPriorityOverSystemBehavior = true
             return cmd
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIWindow.didBecomeKeyNotification,
+            UIApplication.didBecomeActiveNotification
+        ]
+        for name in names {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.claimFocusIfNeeded()
+            })
+        }
+    }
+
+    deinit {
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
         }
     }
 

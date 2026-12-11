@@ -23,6 +23,9 @@ struct PlayerView: View {
     @State private var aspectMode: AspectRatioMode = .fit
     @State private var showSubImporter = false
     @State private var selectedEpisodeSeason: Int?
+    @State private var isScreenLocked = false
+    @State private var showUnlockButton = false
+    @State private var unlockHideWorkItem: DispatchWorkItem?
 
     // Seeking & Gesture state
     @State private var isScrubbing = false
@@ -36,7 +39,9 @@ struct PlayerView: View {
     @State private var startBrightness: Double = 0.6
     @State private var hideWorkItem: DispatchWorkItem?
     @State private var externalDimWorkItem: DispatchWorkItem?
-    @State private var isExternalDimmed = false
+    @State private var externalBackdropExpiryWorkItem: DispatchWorkItem?
+    @State private var isExternalBrightnessDimmed = false
+    @State private var isExternalBackdropExpired = false
     @State private var savedPreDimBrightness: CGFloat?
     @State private var iPadHostScreen: UIScreen?
     @State private var lastSavedAt: Date = .distantPast
@@ -86,7 +91,7 @@ struct PlayerView: View {
 
                             Color.black.opacity(0.50)
                         }
-                        .opacity(isExternalDimmed ? 0.0 : 1.0)
+                        .opacity(isExternalBackdropExpired ? 0.0 : 1.0)
                     }
                 }
                 .frame(width: fullGeo.size.width, height: fullGeo.size.height)
@@ -133,7 +138,11 @@ struct PlayerView: View {
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { location in
-                            recordExternalInteraction()
+                            guard !isScreenLocked else {
+                                revealUnlockChipTemporarily()
+                                return
+                            }
+                            recordTouchInteraction()
                             let step = Double(store.settings.seekIntervalSeconds)
                             if location.x < geo.size.width * 0.45 {
                                 coordinator.seekRelative(-step)
@@ -144,8 +153,12 @@ struct PlayerView: View {
                             }
                         }
                         .onTapGesture(count: 1) {
-                            let wasDimmed = isExternalDimmed
-                            recordExternalInteraction()
+                            if isScreenLocked {
+                                revealUnlockChipTemporarily()
+                                return
+                            }
+                            let wasDimmed = isExternalBrightnessDimmed
+                            recordTouchInteraction()
                             if wasDimmed {
                                 showControls = true
                                 return
@@ -232,35 +245,63 @@ struct PlayerView: View {
                     }
 
                     // Liquid Glass Controls HUD
-                    if showControls {
+                    if showControls && !isScreenLocked {
                         controlsOverlay(width: geo.size.width)
                             .transition(.opacity)
+                    }
+
+                    // Minimal unlock button when in-app Screen Lock is engaged
+                    if isScreenLocked && showUnlockButton {
+                        VStack {
+                            Spacer()
+                            Button {
+                                unlockScreen()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "lock.open.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(InfuseTheme.orange)
+                                    Text("Unlock Screen")
+                                        .font(.system(size: 14.5, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                .infuseGlass(in: Capsule(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 34)
+                        }
+                        .transition(.opacity)
                     }
                 }
             }
         }
-        .statusBarHidden(externalDisplay.isExternalOutputActive ? true : !showControls)
-        .infuseBackSwipe(isEnabled: true, edgeThreshold: 36) {
+        .statusBarHidden(externalDisplay.isExternalOutputActive ? true : (!showControls || isScreenLocked))
+        .infuseBackSwipe(isEnabled: !isScreenLocked, edgeThreshold: 36) {
             exitPlayer()
         }
         .onAppear {
             selectedEpisodeSeason = currentItem.season
-            coordinator.clock.isHUDVisible = showControls
+            coordinator.clock.isHUDVisible = showControls && !isScreenLocked
             coordinator.syncClockNow()
+            syncRemoteNowPlaying()
             scheduleAutoHide()
+            startExternalBackdropExpiryTimerIfNeeded()
             scheduleExternalDimIfNeeded()
             updateIdleTimer()
         }
         .onChange(of: showControls) { _, visible in
-            coordinator.clock.isHUDVisible = visible
-            if visible {
+            coordinator.clock.isHUDVisible = visible && !isScreenLocked
+            if visible && !isScreenLocked {
                 coordinator.syncClockNow()
             }
         }
         .onChange(of: coordinator.isPaused) { _, paused in
             updateIdleTimer()
+            syncRemoteNowPlaying()
             if paused {
-                restoreFromExternalDim()
+                restoreBrightnessFromDim()
                 externalDimWorkItem?.cancel()
             } else {
                 scheduleExternalDimIfNeeded()
@@ -270,6 +311,9 @@ struct PlayerView: View {
                 store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
             }
         }
+        .onChange(of: coordinator.duration) { _, _ in
+            syncRemoteNowPlaying()
+        }
         .onChange(of: coordinator.hasError) { _, _ in
             updateIdleTimer()
         }
@@ -278,23 +322,25 @@ struct PlayerView: View {
         }
         .onChange(of: externalDisplay.isExternalOutputActive) { _, isExt in
             if isExt {
-                showControls = true
+                if !isScreenLocked { showControls = true }
                 hideWorkItem?.cancel()
+                startExternalBackdropExpiryTimerIfNeeded()
                 scheduleExternalDimIfNeeded()
             } else {
                 externalDimWorkItem?.cancel()
-                restoreFromExternalDim()
+                restoreBrightnessFromDim()
                 scheduleAutoHide()
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 updateIdleTimer()
+                startExternalBackdropExpiryTimerIfNeeded()
                 scheduleExternalDimIfNeeded()
             } else {
                 UIApplication.shared.isIdleTimerDisabled = false
                 externalDimWorkItem?.cancel()
-                restoreFromExternalDim()
+                restoreBrightnessFromDim()
             }
         }
         .onChange(of: store.settings) { _, updated in
@@ -303,8 +349,12 @@ struct PlayerView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             hideWorkItem?.cancel()
+            unlockHideWorkItem?.cancel()
             externalDimWorkItem?.cancel()
-            restoreFromExternalDim()
+            externalBackdropExpiryWorkItem?.cancel()
+            externalBackdropExpiryWorkItem = nil
+            restoreBrightnessFromDim()
+            PlayerRemoteCommandBridge.shared.detach(coordinator: coordinator)
             if coordinator.currentTime > 2 {
                 store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
             }
@@ -380,6 +430,7 @@ struct PlayerView: View {
 
         let startTime = (!isAutoAdvance && store.settings.autoResume && next.isInProgress) ? next.watchedSeconds : 0
         coordinator.play(nextURL, startTime: startTime)
+        syncRemoteNowPlaying()
         updateIdleTimer()
 
         if isAutoAdvance {
@@ -394,7 +445,8 @@ struct PlayerView: View {
 
     // MARK: - Hardware Keyboard Actions
     private func handleKeyAction(_ action: PlayerKeyAction) {
-        recordExternalInteraction()
+        // Keyboard shortcuts work even during touch lock and 2-minute blackout without waking the backdrop image
+        scheduleExternalDimIfNeeded()
         switch action {
         case .seekBackward:
             let step = Double(max(1, store.settings.keyboardSeekSeconds))
@@ -419,7 +471,8 @@ struct PlayerView: View {
             coordinator.togglePause()
             flashOverlay(icon: willPlay ? "play.fill" : "pause.fill", text: willPlay ? "Play" : "Pause")
         }
-        if showControls {
+        syncRemoteNowPlaying()
+        if showControls && !isScreenLocked {
             scheduleAutoHide()
         }
     }
@@ -464,25 +517,15 @@ struct PlayerView: View {
             Spacer()
 
             HStack(spacing: 10) {
-                if externalDisplay.isExternalOutputActive {
-                    HStack(spacing: 6) {
-                        Image(systemName: "tv.fill")
-                            .foregroundStyle(InfuseTheme.orange)
-                        Text("External Display")
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .infuseGlass(in: Capsule())
-                } else if externalDisplay.externalDisplayConnected {
+                if externalDisplay.externalDisplayConnected {
                     Button {
-                        openWindow(id: "external-player")
+                        recordTouchInteraction()
+                        toggleExternalMonitorOutput()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "tv.and.mediabox")
-                                .foregroundStyle(InfuseTheme.orange)
-                            Text("2nd Monitor")
+                            Image(systemName: externalDisplay.isExternalOutputActive ? "tv.fill" : "ipad.landscape")
+                                .foregroundStyle(externalDisplay.isExternalOutputActive ? InfuseTheme.orange : .white)
+                            Text(externalDisplay.isExternalOutputActive ? "Monitor On" : "On iPad")
                         }
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
@@ -557,24 +600,50 @@ struct PlayerView: View {
 
                 Spacer()
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     if externalDisplay.isExternalOutputActive {
                         ExternalBatteryStatusPill()
                     }
+                    if externalDisplay.externalDisplayConnected {
+                        Button {
+                            recordTouchInteraction()
+                            toggleExternalMonitorOutput()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: externalDisplay.isExternalOutputActive ? "tv.fill" : "ipad.landscape")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                Text(externalDisplay.isExternalOutputActive ? "Monitor" : "iPad")
+                                    .font(.system(size: 12.5, weight: .bold))
+                            }
+                            .foregroundStyle(externalDisplay.isExternalOutputActive ? .black : .white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .infuseGlass(
+                                in: Capsule(),
+                                interactive: true,
+                                tint: externalDisplay.isExternalOutputActive ? InfuseTheme.orange : nil
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    hudCircleIcon("lock.open.fill", active: isScreenLocked) {
+                        recordTouchInteraction()
+                        lockScreen()
+                    }
                     hudCircleIcon("captions.bubble.fill", active: activePopover == .subtitles) {
-                        recordExternalInteraction()
+                        recordTouchInteraction()
                         togglePopover(.subtitles)
                     }
                     hudCircleIcon("waveform", active: activePopover == .audio) {
-                        recordExternalInteraction()
+                        recordTouchInteraction()
                         togglePopover(.audio)
                     }
                     hudCircleIcon("info.circle", active: activePopover == .info) {
-                        recordExternalInteraction()
+                        recordTouchInteraction()
                         togglePopover(.info)
                     }
                     hudCircleIcon("list.bullet", active: activePopover == .episodes) {
-                        recordExternalInteraction()
+                        recordTouchInteraction()
                         selectedEpisodeSeason = currentItem.season
                         togglePopover(.episodes)
                     }
@@ -588,11 +657,11 @@ struct PlayerView: View {
                 fallbackDuration: currentItem.duration,
                 totalWidth: max(180, hudWidth - 40),
                 onScrubChanged: {
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     hideWorkItem?.cancel()
                 },
                 onSeek: { target in
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     coordinator.seek(to: target)
                     scheduleAutoHide()
                 }
@@ -601,7 +670,7 @@ struct PlayerView: View {
             HStack(spacing: 34) {
                 Spacer()
                 Button {
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     let step = Double(store.settings.seekIntervalSeconds)
                     coordinator.seekRelative(-step)
                     scheduleAutoHide()
@@ -612,7 +681,7 @@ struct PlayerView: View {
                 }
 
                 Button {
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     coordinator.togglePause()
                     scheduleAutoHide()
                 } label: {
@@ -623,7 +692,7 @@ struct PlayerView: View {
                 }
 
                 Button {
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     let step = Double(store.settings.seekIntervalSeconds)
                     coordinator.seekRelative(step)
                     scheduleAutoHide()
@@ -976,11 +1045,17 @@ struct PlayerView: View {
     private func playerDragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 22)
             .onChanged { value in
+                guard !isScreenLocked else {
+                    if dragKind == .none {
+                        revealUnlockChipTemporarily()
+                    }
+                    return
+                }
                 if value.startLocation.x <= 36 && value.translation.width > 0 && abs(value.translation.width) > abs(value.translation.height) {
                     return
                 }
                 if dragKind == .none {
-                    recordExternalInteraction()
+                    recordTouchInteraction()
                     let dx = abs(value.translation.width)
                     let dy = abs(value.translation.height)
                     if dx > dy {
@@ -1019,6 +1094,10 @@ struct PlayerView: View {
                 }
             }
             .onEnded { value in
+                guard !isScreenLocked else {
+                    dragKind = .none
+                    return
+                }
                 switch dragKind {
                 case .horizontalSeek:
                     let delta = Double(value.translation.width / max(size.width, 1)) * 180.0
@@ -1053,9 +1132,9 @@ struct PlayerView: View {
 
     private func scheduleAutoHide() {
         hideWorkItem?.cancel()
-        guard !externalDisplay.isExternalOutputActive else { return }
+        guard !externalDisplay.isExternalOutputActive, !isScreenLocked else { return }
         let work = DispatchWorkItem {
-            if !coordinator.isPaused && activePopover == nil && !isScrubbing && !externalDisplay.isExternalOutputActive {
+            if !coordinator.isPaused && activePopover == nil && !isScrubbing && !externalDisplay.isExternalOutputActive && !isScreenLocked {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     showControls = false
                 }
@@ -1086,8 +1165,12 @@ struct PlayerView: View {
     private func exitPlayer() {
         UIApplication.shared.isIdleTimerDisabled = false
         hideWorkItem?.cancel()
+        unlockHideWorkItem?.cancel()
         externalDimWorkItem?.cancel()
-        restoreFromExternalDim()
+        externalBackdropExpiryWorkItem?.cancel()
+        externalBackdropExpiryWorkItem = nil
+        restoreBrightnessFromDim()
+        PlayerRemoteCommandBridge.shared.detach(coordinator: coordinator)
         if coordinator.currentTime > 2 {
             store.updateProgress(itemId: currentItem.id, position: coordinator.currentTime, duration: effectiveDuration, syncWidget: true)
         }
@@ -1095,9 +1178,101 @@ struct PlayerView: View {
         onBack()
     }
 
-    private func recordExternalInteraction() {
-        restoreFromExternalDim()
+    private func toggleExternalMonitorOutput() {
+        if externalDisplay.preferExternalPlayback && externalDisplay.isExternalOutputActive {
+            externalDisplay.setPreferExternalPlayback(false)
+            flashOverlay(icon: "ipad.landscape", text: "Playing on iPad")
+        } else {
+            externalDisplay.setPreferExternalPlayback(true)
+            if !externalDisplay.isExternalOutputActive {
+                openWindow(id: "external-player")
+            }
+            flashOverlay(icon: "tv.fill", text: "Playing on Monitor")
+        }
+    }
+
+    private func lockScreen() {
+        activePopover = nil
+        hideWorkItem?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isScreenLocked = true
+            showControls = false
+        }
+        revealUnlockChipTemporarily()
+        flashOverlay(icon: "lock.fill", text: "Touch Locked · Keys Active")
+    }
+
+    private func unlockScreen() {
+        unlockHideWorkItem?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showUnlockButton = false
+            isScreenLocked = false
+            showControls = true
+        }
+        recordTouchInteraction()
+        scheduleAutoHide()
+    }
+
+    private func revealUnlockChipTemporarily() {
+        unlockHideWorkItem?.cancel()
+        withAnimation(.easeInOut(duration: 0.18)) {
+            showUnlockButton = true
+        }
+        let work = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showUnlockButton = false
+            }
+        }
+        unlockHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+    }
+
+    private func syncRemoteNowPlaying() {
+        let title = currentItem.seriesTitle ?? currentItem.title
+        let sub = currentItem.mediaType == .episode ? currentItem.subtitleLine : nil
+        PlayerRemoteCommandBridge.shared.attach(
+            coordinator: coordinator,
+            title: title,
+            subtitle: sub,
+            seekStepSeconds: store.settings.keyboardSeekSeconds
+        )
+    }
+
+    /// Touch interactions can restore screen brightness when dimmed, but NEVER re-enable the backdrop image once expired.
+    private func recordTouchInteraction() {
+        restoreBrightnessFromDim()
         scheduleExternalDimIfNeeded()
+    }
+
+    /// Starts a one-shot 2-minute (120s) limit on displaying the backdrop image on external playback.
+    /// Never resets on taps or keyboard shortcuts until exiting the player screen.
+    private func startExternalBackdropExpiryTimerIfNeeded() {
+        guard externalDisplay.isExternalOutputActive,
+              !isExternalBackdropExpired,
+              externalBackdropExpiryWorkItem == nil else {
+            return
+        }
+        let work = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.9)) {
+                isExternalBackdropExpired = true
+            }
+            if !isExternalBrightnessDimmed,
+               externalDisplay.isExternalOutputActive,
+               scenePhase == .active {
+                if let screen = currentScreen() {
+                    if savedPreDimBrightness == nil {
+                        savedPreDimBrightness = screen.brightness
+                    }
+                    screen.brightness = 0.0
+                }
+                isExternalBrightnessDimmed = true
+                if !isScreenLocked {
+                    showControls = true
+                }
+            }
+        }
+        externalBackdropExpiryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120.0, execute: work)
     }
 
     private func scheduleExternalDimIfNeeded() {
@@ -1118,26 +1293,23 @@ struct PlayerView: View {
                 }
                 screen.brightness = 0.0
             }
-            withAnimation(.easeInOut(duration: 0.9)) {
-                isExternalDimmed = true
-                showControls = true
+            isExternalBrightnessDimmed = true
+            if !isScreenLocked {
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    showControls = true
+                }
             }
         }
         externalDimWorkItem = work
-        // Wait 3 minutes (180 seconds) of inactivity on external playback before dimming screen & fading background to black
-        DispatchQueue.main.asyncAfter(deadline: .now() + 180.0, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120.0, execute: work)
     }
 
-    private func restoreFromExternalDim() {
+    private func restoreBrightnessFromDim() {
         if let saved = savedPreDimBrightness, let screen = currentScreen() {
             screen.brightness = saved
         }
         savedPreDimBrightness = nil
-        if isExternalDimmed {
-            withAnimation(.easeInOut(duration: 0.3)) {
-                isExternalDimmed = false
-            }
-        }
+        isExternalBrightnessDimmed = false
     }
 
     private func currentScreen() -> UIScreen? {

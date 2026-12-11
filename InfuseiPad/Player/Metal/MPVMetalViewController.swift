@@ -24,7 +24,7 @@ final class MPVMetalViewController: UIViewController {
     var initialStartTime: Double = 0
     var initialSpeed: Double = 1.0
     var initialSubtitleScale: Double = 1.0
-    var initialSubtitleFont: String = "Geeza Pro"
+    var initialSubtitleFont: String = "Rubik"
     var initialSubtitleWeight: SubtitleWeight = .regular
     var initialSubtitleColorHex: String = "#FFFFFF"
     var initialSubtitleShadowOffset: Double = 1.5
